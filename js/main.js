@@ -129,7 +129,7 @@
   }
 
   function start() {
-    if (rafId || document.hidden) { return; }
+    if (rafId || document.hidden || document.body.className === 'play') { return; }
     last = performance.now();
     rafId = requestAnimationFrame(frame);
   }
@@ -139,10 +139,25 @@
   }
 
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden) { stop(); } else { start(); }
+    if (document.hidden) { stop(); } else { start(); }   // 놀이 화면이면 start()가 무시한다
   });
   window.addEventListener('resize', resize);
   window.addEventListener('orientationchange', resize);
+
+  // 첫 화면과 놀이 화면 전환
+  window.TrainApp = {
+    goHome: function () {
+      window.TrainPlay.close();
+      document.body.className = 'home';
+      resize();
+      start();
+    }
+  };
+  document.getElementById('start').addEventListener('click', function () {
+    stop();
+    document.body.className = 'play';
+    window.TrainPlay.open();
+  });
 
   x = -unit() * 2;
   resize();

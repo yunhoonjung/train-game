@@ -1,8 +1,57 @@
 html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #7ec8f0; }
-body { position: fixed; top: 0; left: 0; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+body { position: fixed; top: 0; left: 0; touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 #stage { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; }
-.ready { position: absolute; right: 16px; bottom: 16px; padding: 10px 18px 10px 12px; background: #ffffff; border-radius: 32px; box-shadow: 0 2px 8px rgba(0,0,0,0.25); font: bold 20px/1.2 sans-serif; color: #2e7d32; }
+body.play #stage, body.play #start { display: none; }
+body.home .app { display: none; }
+canvas { touch-action: none; }
+
+/* 첫 화면 시작 버튼 */
+.start { position: absolute; left: 50%; top: 38%; width: 120px; height: 120px; margin: -60px 0 0 -60px; padding: 0; border: 6px solid #fff; border-radius: 50%; background: #fff; box-shadow: 0 4px 14px rgba(0,0,0,0.3); cursor: pointer; }
+.start svg { display: block; width: 100%; height: 100%; }
+.start:active { -webkit-transform: scale(0.94); transform: scale(0.94); }
+
+/* 놀이 화면: 가로는 [도구][조각][판][실행], 세로는 위아래 줄 */
+.app { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: -webkit-flex; display: flex; flex-direction: row; background: #7ec8f0; }
+.bar { display: -webkit-flex; display: flex; flex-direction: column; flex-wrap: nowrap; -webkit-align-items: center; align-items: center; -webkit-justify-content: center; justify-content: center; padding: 4px; box-sizing: border-box; }
+.bar[hidden] { display: none; }
+/* 모두 지우기는 쥐는 자리(좌우 가장자리 가운데, 아래쪽)에서 떨어뜨려 위쪽에 둔다 */
+.run { -webkit-justify-content: flex-start; justify-content: flex-start; }
+.bar .btn { margin: 4px; }
+.board { -webkit-flex: 1 1 0; flex: 1 1 0; min-width: 0; min-height: 0; position: relative; }
+.board canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; }
+
+.btn { position: relative; width: 60px; height: 60px; min-width: 56px; min-height: 56px; padding: 6px; box-sizing: border-box; border: 3px solid transparent; border-radius: 16px; background: #ffffff; box-shadow: 0 2px 6px rgba(0,0,0,0.3); cursor: pointer; outline: none; -webkit-flex: 0 0 auto; flex: 0 0 auto; }
+.btn svg, .btn canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+.btn.on { border-color: #ff9800; background: #fff3d6; }
+.btn.off { opacity: 0.4; }
+.btn:active { -webkit-transform: scale(0.94); transform: scale(0.94); }
+.btn .icoStop { display: none; }
+.btn.running .icoStop { display: block; }
+.btn.running .icoGo { display: none; }
+.btn .ring { -webkit-transition: none; transition: none; }
+.btn.holding .ring { stroke-dashoffset: 0; -webkit-transition: stroke-dashoffset 0.8s linear; transition: stroke-dashoffset 0.8s linear; }
+.btn.shake { -webkit-animation: shake 0.35s; animation: shake 0.35s; }
+@-webkit-keyframes shake { 0%, 100% { -webkit-transform: translateX(0); } 25% { -webkit-transform: translateX(-6px); } 75% { -webkit-transform: translateX(6px); } }
+@keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+
+@media (orientation: portrait) {
+  .app { flex-direction: column; }
+  .bar { flex-direction: row; flex-wrap: wrap; }
+  #barRun { -webkit-order: 0; order: 0; -webkit-justify-content: flex-start; justify-content: flex-start; }
+  .board { -webkit-order: 1; order: 1; }
+  #barPiece { -webkit-order: 2; order: 2; }
+  #barTools { -webkit-order: 3; order: 3; }
+}
+
+/* 오프라인 표시: 놀이 화면에서는 작은 표시만 잠깐 보이고 사라진다 */
+.ready { position: absolute; right: 16px; bottom: 16px; padding: 10px 18px 10px 12px; background: #ffffff; border-radius: 32px; box-shadow: 0 2px 8px rgba(0,0,0,0.25); font: bold 20px/1.2 sans-serif; color: #2e7d32; pointer-events: none; }
 .ready[hidden] { display: none; }
 .ready-icon { display: inline-block; vertical-align: middle; width: 32px; height: 32px; margin-right: 10px; border-radius: 50%; background: #43a047; position: relative; }
 .ready-icon:after { content: ""; position: absolute; left: 11px; top: 5px; width: 7px; height: 14px; border: solid #fff; border-width: 0 4px 4px 0; -webkit-transform: rotate(45deg); transform: rotate(45deg); }
 .ready-text { vertical-align: middle; }
+body.play .ready { left: 8px; right: auto; bottom: 8px; padding: 4px; border-radius: 50%; -webkit-animation: fadeout 0.6s 4s forwards; animation: fadeout 0.6s 4s forwards; }
+body.play .ready-icon { margin-right: 0; }
+body.play .ready-text { display: none; }
+@media (orientation: portrait) { body.play .ready { left: auto; right: 8px; bottom: auto; top: 8px; } }
+@-webkit-keyframes fadeout { to { opacity: 0; } }
+@keyframes fadeout { to { opacity: 0; } }
