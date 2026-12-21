@@ -1,6 +1,6 @@
 /* 서비스 워커: 사전 저장 + 캐시 우선. 파일을 바꾸면 CACHE_VERSION을 올린다. */
 var CACHE_PREFIX = 'train-game-';
-var CACHE_VERSION = 'v10';
+var CACHE_VERSION = 'v11';
 var CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 
 var PRECACHE = [
@@ -25,6 +25,7 @@ var PRECACHE = [
   './js/riders.js',
   './js/view.js',
   './js/input.js',
+  './js/sprites.js',
   './js/draw.js',
   './js/hud.js',
   './js/mission-ui.js',

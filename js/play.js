@@ -147,14 +147,28 @@
 
   // ---- 이벤트 나눠 주기 ----
   function processEvents(tMs) {
-    var ev = S.game.takeEvents(), i, e, edited = false, snd;
+    var ev = S.game.takeEvents(), i, e, edited = false, snd, placed;
     var riderEv = S.riders.handle(S.mis ? TrainMissions.filterEvents(ev) : ev);
     for (i = 0; i < ev.length; i++) {
       e = ev[i];
       if (e.type === 'lay') { S.strokeLays++; TrainSound.play('lay', { step: e.step }); }
-      else if (e.type === 'edit') { edited = true; snd = EDIT_SOUND[e.kind]; if (snd) { TrainSound.play(snd); } }
+      else if (e.type === 'edit') {
+        edited = true; snd = EDIT_SOUND[e.kind]; if (snd) { TrainSound.play(snd); }
+        if (e.kind === 'place' || e.kind === 'path' || e.kind === 'turn') {
+          placed = S.game.get(e.x, e.y);
+          if (placed && placed.t === 'station') {
+            TrainReact.react('station', 'tap', { x: e.x + 0.5, y: e.y + 0.5 }, tMs, 'st' + e.x + ',' + e.y);
+          }
+          if (placed && placed.t !== 'mu') {
+            TrainReact.react('rail', 'tap', { x: e.x + 0.5, y: e.y + 0.5 }, tMs, 'rail' + e.x + ',' + e.y);
+          }
+        }
+      }
       else if (e.type === 'depart') { TrainSound.play(WHISTLE[S.game.trains[e.train].kind] || 'whistle'); }
-      else if (e.type === 'note' || e.type === 'notePreview') { TrainSound.play('note' + e.n); }
+      else if (e.type === 'note' || e.type === 'notePreview') {
+        TrainSound.play('note' + e.n);
+        TrainReact.react('mu', 'tap', { x: e.x + 0.5, y: e.y + 0.5 }, tMs, 'mu' + e.x + ',' + e.y, { note: e.n });
+      }
       else if (EVENT_SOUND[e.type]) { TrainSound.play(EVENT_SOUND[e.type]); }
       if (e.type === 'switch' && S.sched) { S.sched.markTrack(); }  // 분기만 바꿔도 자동 저장 예약
       if (e.type === 'budget') { onBudget(e); }
@@ -425,13 +439,17 @@
   }
 
   function onDragEnd(g) {
-    var d = S.drag, c, res;
+    var d = S.drag, c, res, lastCell;
     if (d.mode === 'endpoint') {
       c = S.view.toCell(g.x, g.y);
+      lastCell = d.preview && d.preview.cells && d.preview.cells.length ? d.preview.cells[d.preview.cells.length - 1] : null;
       res = S.game.commitPath(d.end, c.x, c.y, pathOpt());
       clearEndDrag();
       S.view.touchEnd(0, 0);
-      if (res.committed) { labelNewStation(); }
+      if (res.committed) {
+        labelNewStation();
+        if (lastCell) { TrainReact.react('rail', 'tap', { x: lastCell.x + 0.5, y: lastCell.y + 0.5 }, nowMs(), 'rail' + lastCell.x + ',' + lastCell.y); }
+      }
       return;
     }
     if (d.mode === 'stroke') { strokeAt(g.x, g.y); S.game.strokeEnd(); S.view.touchEnd(0, 0); }
@@ -555,11 +573,13 @@
   }
 
   function fillTrains() {      // 그릴 기차 자료를 만든다(객체는 재사용)
-    var i, j, k, rec, ps, car, n = S.game.trains.length;
+    var i, j, k, rec, ps, car, p0, n = S.game.trains.length;
     sceneTrains.length = n;
     for (i = 0; i < n; i++) {
-      rec = sceneTrains[i] || (sceneTrains[i] = { kind: 'steam', cars: [] });
+      rec = sceneTrains[i] || (sceneTrains[i] = { kind: 'steam', state: 'idle', cars: [] });
       rec.kind = S.game.trains[i].kind;
+      p0 = S.game.pose(i);
+      rec.state = p0 ? p0.state : 'idle';
       ps = S.game.poses(i); k = 0;
       for (j = 0; j < ps.length; j++) {
         if (!ps[j].shown) { continue; }

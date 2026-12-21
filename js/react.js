@@ -45,8 +45,8 @@
   var HOP_LIFT = 0.18;                     // 폴짝 높이(칸)
 
   // ---- 효과 분류 ----
-  var TRANSFORM_FX = { sway: 1, hop: 1, lean: 1, spin: 1, press: 1 };   // 물건 자체를 움직이는 효과
-  var PARTICLE_FX = { drop: 1, fly: 1, puff: 1, ripple: 1, peek: 1, glow: 1 };   // 따로 그릴 효과
+  var TRANSFORM_FX = { sway: 1, hop: 1, lean: 1, spin: 1, press: 1, pop: 1 };   // 물건 자체를 움직이는 효과
+  var PARTICLE_FX = { drop: 1, fly: 1, puff: 1, ripple: 1, peek: 1, glow: 1, spark: 1, note: 1, pulse: 1 };   // 따로 그릴 효과
 
   // ---- 반응 표 (INTERACT 5-2 형식). 줄을 더하면 새 물건이 반응한다 ----
   var REACTIONS = {
@@ -97,7 +97,11 @@
             [{ fx: 'glow', img: 'lamp', n: 1, ms: 900 }, { fx: 'puff', img: 'smoke', n: 1, ms: 1000 }]],
       rare: [{ fx: 'puff', img: 'heart-smoke', n: 1, ms: 1200 }] },
     button: { sound: 'tick', noSquish: true,
-      tap: [[{ fx: 'press', ms: 200 }]] }
+      tap: [[{ fx: 'press', ms: 200 }]] },
+    rail: { sound: null, noSquish: true, retrigger: true,
+      tap: [[{ fx: 'pop', ms: 220 }, { fx: 'spark', img: 'star', n: 6, ms: 520 }]] },
+    mu: { sound: null, noSquish: true, retrigger: true,
+      tap: [[{ fx: 'pulse', ms: 260 }, { fx: 'note', img: 'note', n: 3, ms: 850 }]] }
   };
 
   // ---- 상태 ----
@@ -237,7 +241,7 @@
       if (!TRANSFORM_FX[d.fx] && !PARTICLE_FX[d.fx] && d.fx !== 'bubble') { continue; }   // 모르는 효과는 건너뜀
       effects.push({ id: id, kind: o.kind, fx: d.fx, x: o.x, y: o.y, t0: t + (d.delay || 0), ms: d.ms || 600,
         img: resolveImg(d.img, ctx), n: d.n || 1, deg: d.deg || 0, times: d.times || 1, rid: rid, own: own,
-        seed: rng() });
+        seed: rng(), note: ctx && typeof ctx.note === 'number' ? ctx.note : undefined });
     }
     return rid;
   }
@@ -271,6 +275,9 @@
     o.lastT = tMs;
     if (cause === 'tap' && !def.noSquish) { o.sq = null; startRelease(o, tMs); }    // 누를 때마다 눌림 크기에서 처음부터
     if (cause === 'tap' && def.noSquish) { o.sq = null; }
+    if (def.retrigger && cause === 'tap') {
+      removeWhere(function (e) { return e.id === id && e.own; });
+    }
     if (!ownBusy(id, tMs)) {                   // 진행 중이면 끝까지 두고 새로 겹치지 않는다
       list = pickList(def, o, cause);
       if (list) { startEffects(o, id, list, tMs, cause === 'tap', ctx); }
@@ -300,6 +307,10 @@
     else if (e.fx === 'hop') { x.dy -= HOP_LIFT * Math.abs(Math.sin(Math.PI * e.times * p)); }
     else if (e.fx === 'spin') { x.rot += (e.deg || 360) * smooth(p); }
     else if (e.fx === 'press') { x.sx *= 1 - 0.08 * Math.sin(Math.PI * p); x.sy *= 1 - 0.08 * Math.sin(Math.PI * p); }
+    else if (e.fx === 'pop') {
+      var s = p < 0.55 ? lerp(0.6, 1.12, smooth(p / 0.55)) : lerp(1.12, 1.0, smooth((p - 0.55) / 0.45));
+      x.sx *= s; x.sy *= s;
+    }
   }
   function bubbleOf(e, t) {
     var age = t - e.t0, s;
@@ -328,7 +339,7 @@
       if (e.fx === 'bubble') { bubbles.push(bubbleOf(e, t)); }
       else if (TRANSFORM_FX[e.fx]) { addTransform(slot(e.id, e.kind, e.x, e.y), e, t); }
       if (PARTICLE_FX[e.fx] || (e.img && e.fx !== 'bubble')) {
-        fx.push({ fx: e.fx, kind: e.kind, x: e.x, y: e.y, p: (t - e.t0) / e.ms, img: e.img, n: e.n, deg: e.deg, ms: e.ms, seed: e.seed });
+        fx.push({ fx: e.fx, kind: e.kind, x: e.x, y: e.y, p: (t - e.t0) / e.ms, img: e.img, n: e.n, deg: e.deg, ms: e.ms, seed: e.seed, note: e.note });
       }
     }
     return { xforms: xforms, fx: fx, bubbles: bubbles };
