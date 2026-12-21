@@ -815,7 +815,7 @@
         if (it) {
           if (it.t !== 'station') { continue; }
           s = view.toScreen(x + 0.5, y + 0.5); px = s.x; py = s.y;
-          xf = findXform('st' + x + ',' + y);
+          xf = xfRef ? findXform('st' + x + ',' + y) : null;
           if (xf) { c.save(); applyXform(c, xf, px, py, z); }
           if (ts && ts.drawObject) {
             objOpt.colorIndex = it.i || 0; objOpt.sway = 0; objOpt.phase = 0; objOpt.rot = it.r || 0;
@@ -828,7 +828,7 @@
           if (xf) { c.restore(); }
         } else {
           s = view.toScreen(x + 0.5, y + 0.5); px = s.x; py = s.y;
-          drawDynamicDecorCell(c, src, x, y, px, py, z, tMs, ts, findXform('d' + x + ',' + y));
+          drawDynamicDecorCell(c, src, x, y, px, py, z, tMs, ts, xfRef ? findXform('d' + x + ',' + y) : null);
         }
       }
     }
@@ -1082,7 +1082,6 @@
       if (ts && ts.drawTrack) {
         trackOpt.noteIndex = 0; trackOpt.pulse = p < 1 ? Math.sin(Math.PI * p) : 0; trackOpt.switchState = rec.s; trackOpt.alpha = 1;
         ts.drawTrack(c, 'switch', it.r || 0, cx - z * 0.5, cy - z * 0.5, z, trackOpt);
-        drawKnob(c, cx, cy, Math.max(SW_KNOB_R * z, SW_KNOB_MIN) * pop);
         links = def.states[rec.s];
         len = Math.max(ARROW_CROSS * z, ARROW_CROSS_MIN);
         for (j = 0; j < links.length; j++) {

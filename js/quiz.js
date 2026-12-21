@@ -12,6 +12,7 @@
      judge(card, pick)                     pick = 고른 보기 값(숫자) -> {result:'ok'|'retry'|'fail', first, gain, card:틀림 수 반영한 사본}
      after(kidState, card, verdict)        verdict = judge 결과 -> 단계 오르내림을 반영한 새 아이 상태
      reissue(kidState, card, rng, win)     2번째 틀림 뒤 같은 난이도 새 문제 -> {card, kid}
+     showPic(card, win)                    시각 힌트 표시 여부(2회 오답 누적 시 초기 pic 무관하게 true)
      isFull(edu, kind) / reward(edu, kind, gain)
                                            kind 'rail'|'obj'. reward -> {edu:새 edu, added:실제로 더한 수, wasted:버린 수}
    card = {tier:'easy'|'mid'|'hard', lv, a, op:'+'|'-'|'x', b, ans, choices:[3개], pic:'always'|'miss'|'none',
@@ -232,6 +233,15 @@
     return kid;
   }
 
+  /* 시각 힌트(블록/묶음) 표시 여부. 2회 오답 누적 시 초기 pic 플래그와 무관하게 강제 표시 */
+  function showPic(card, win) {
+    if (!card) { return false; }
+    if (card.pic === 'always') { return true; }
+    if (card.misses >= PACE.rescueAfter) { return true; }
+    if (win && (win.misses >= PACE.rescueAfter || win.fails >= PACE.rescueAfter)) { return true; }
+    return card.pic === 'miss' && card.misses >= 1;
+  }
+
   /* ---------- 개수와 보상 ---------- */
 
   function maxOf(kind) { return kind === 'obj' ? PACE.objMax : PACE.railMax; }
@@ -290,5 +300,5 @@
 
   return { PACE: PACE, LEVELS: LEVELS, GROUPS: GROUPS, makeRng: makeRng, normalize: normalize,
     kid: kid, setKid: setKid, switchKid: switchKid, cards: cards, judge: judge, after: after,
-    reissue: reissue, isFull: isFull, reward: reward };
+    reissue: reissue, showPic: showPic, isFull: isFull, reward: reward };
 }));

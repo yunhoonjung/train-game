@@ -703,7 +703,7 @@
 
   function missionHint() {          // 전구: 아직 안 맞는 정답 칸을 반짝이게
     var live = S.mis && !S.mis.cleared, h = live ? TrainMissions.hint(S.mis.m, S.game) : null;
-    var sw = live ? TrainMissions.hintSwitch(S.mis.m, S.game) : null;     // 분기를 톡해야 하면 그 칸에 손가락
+    var sw = live ? TrainMissions.hintSwitch(S.mis.m, S.game, S.mis.run) : null;     // 분기를 톡해야 하면 그 칸에 손가락
     if (!h && !sw) { TrainSound.play('nope'); return; }
     S.mis.hints++;
     TrainSound.play('tap');
