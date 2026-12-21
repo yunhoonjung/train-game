@@ -52,7 +52,10 @@
     tool: 'piece', piece: 'straight', hand: false, dir: 1, fast: false, soundBits: 1,
     big: true, w: 0, h: 0, cellsVer: -1, cells: [], riders: null, extra: null, edu: null, eduDirty: false, riderAnimUntil: 0,
     drag: { mode: 'none', x: 0, y: 0 }, strokeLays: 0, lastGoTrainMs: -1e9, stationIdx: 0, chugOn: false,
-    mis: null, marks: []      // mis: 미션 중이면 {m, run, cb, started, seenVer, actions, hints, cleared, timer}. marks: 판 위 표시 [{el,x,y,until,kind}]
+    mis: null, marks: [],      // mis: 미션 중이면 {m, run, cb, started, seenVer, actions, hints, cleared, timer}. marks: 판 위 표시 [{el,x,y,until,kind}]
+    hudState: { running: null, canUndo: null, tool: '', hand: null, following: null },
+    hudBusyObj: { busy: false }, lastHudBusy: false,
+    followTarget: { x: 0, y: 0, hx: 0, hy: 0 }
   };
   var canvas = null;
   var sceneTrains = [];
@@ -122,13 +125,22 @@
     if (S.view && lay.big !== S.big) { S.view = makeView(lay.big, cam); }
     S.big = lay.big;
     S.view.setViewport(S.w, S.h, { top: lay.top, bottom: S.h - lay.bottom });
-    S.input.setSize(S.w, S.h);
+    S.input.setSize(S.w, S.h, { edgeX: lay.edgeX, edgeY: lay.edgeY });
     wake();
   }
 
   // ---- 버튼 상태 ----
   function syncHud() {
-    TrainHud.setState({ running: S.game.running, canUndo: S.game.canUndo(), tool: S.tool, hand: S.hand });
+    var h = S.hudState, run = !!S.game.running, undo = !!S.game.canUndo();
+    var fol = !!(S.view && S.view.isFollowing()), lay;
+    if (h.running === run && h.canUndo === undo && h.tool === S.tool && h.hand === S.hand && h.following === fol) { return; }
+    var runChanged = h.running !== null && h.running !== run;
+    h.running = run; h.canUndo = undo; h.tool = S.tool; h.hand = S.hand; h.following = fol;
+    TrainHud.setState(h);
+    if (runChanged && S.view && S.w) {
+      lay = TrainHud.layout(S.w, S.h);
+      S.view.setViewport(S.w, S.h, { top: lay.top, bottom: S.h - lay.bottom });
+    }
   }
 
   // ---- 이벤트 나눠 주기 ----
@@ -390,9 +402,21 @@
     draw: function () { chooseTool('draw'); }, erase: function () { chooseTool('erase'); },
     piece: function (a) { chooseTool('piece'); if (a) { S.piece = a; } },
     undo: function () { if (!S.game.undo()) { TrainHud.shake('undo'); } },
+    redo: function () { if (!S.game.redo || !S.game.redo()) { TrainHud.shake('redo'); } },
+    deco: function (a) { if (a) { chooseTool('piece'); S.piece = a; } },
     train: function (a) { eachTrain(function (i) { S.game.setKind(i, a); }); },
     speed: function () { S.fast = !S.fast; S.game.setSpeed(S.fast ? SPEED_FAST : SPEED_SLOW); },
     dir: function () { S.dir = -S.dir; eachTrain(function (i) { S.game.reverse(i); }); },
+    horn: function () {
+      var tr = S.game.trains[0], kind = tr ? tr.kind : 'steam', p = S.game.pose(0);
+      TrainSound.play(WHISTLE[kind] || 'whistle');
+      if (p) { TrainReact.react('train', 'tap', { x: p.x, y: p.y }, nowMs(), 'train0'); }
+    },
+    follow: function () {
+      var on = !S.view.isFollowing();
+      if (on && !S.game.pose(0)) { TrainHud.shake('follow'); return; }
+      S.view.setFollowing(on);
+    },
     go: toggleGo, quiz: openQuiz
   };
 
@@ -409,10 +433,12 @@
 
   // ---- 프레임 ----
   function followTrain() {
-    var p;
+    var p, ft = S.followTarget;
     if (!S.view.isFollowing()) { return false; }
     p = S.game.pose(0);
-    return S.view.follow(p ? { x: p.x, y: p.y, hx: Math.cos(p.angle), hy: Math.sin(p.angle) } : null);
+    if (!p) { return S.view.follow(null); }
+    ft.x = p.x; ft.y = p.y; ft.hx = Math.cos(p.angle); ft.hy = Math.sin(p.angle);
+    return S.view.follow(ft);
   }
 
   function fillTrains() {      // 그릴 기차 자료를 만든다(객체는 재사용)
@@ -459,7 +485,12 @@
     else { scene.xforms = null; scene.fx = null; scene.bubbles = null; }
     more = TrainDraw.frame(scene, S.view, tMs);
     syncChug(); syncHud();
-    TrainHud.setState({ busy: S.input.activeCount() > 0 });
+    var hudBusy = S.input.activeCount() > 0;
+    if (hudBusy !== S.lastHudBusy) {
+      S.lastHudBusy = hudBusy;
+      S.hudBusyObj.busy = hudBusy;
+      TrainHud.setState(S.hudBusyObj);
+    }
     if (S.game.running || tMs < S.riderAnimUntil || moved || viewMoved || more || busy || S.marks.length || S.view.isMoving()) { S.idle = 0; }
     else { S.idle++; }
     if (S.idle < IDLE_FRAMES) { S.rafId = requestAnimationFrame(frame); }
@@ -481,10 +512,12 @@
   }
 
   function updateMarks(tMs) {
-    var i, m, c, z = S.view.camera()[2], pt, d;
+    var i, m, c, cam = S.view.camera(), z = cam[2], pt, d;
     for (i = S.marks.length - 1; i >= 0; i--) {
       m = S.marks[i];
       if (tMs > m.until) { m.el.parentNode.removeChild(m.el); S.marks.splice(i, 1); continue; }
+      if (m.cx === cam[0] && m.cy === cam[1] && m.z === z) { continue; }
+      m.cx = cam[0]; m.cy = cam[1]; m.z = z;
       d = m.kind === 'wait' ? Math.max(MARK_WAIT_MIN_PX, 0.3 * z) : 0.9 * z;
       pt = m.kind === 'wait' ? S.view.toScreen(m.x + 0.8, m.y + 0.2) : S.view.toScreen(m.x + 0.5, m.y + 0.5);
       c = m.el.style;
@@ -556,7 +589,10 @@
     S.view = makeView(S.big, null);
     TrainDraw.invalidate(); TrainReact.reset();
     S.piece = m.tools.pieces[0] || ''; S.tool = 'piece';
-    TrainHud.setState({ mission: true, pieces: m.tools.pieces.slice(), piece: S.piece, tool: 'piece' });
+    TrainHud.setState({
+      mission: true, missionId: m.id, missionAge: TrainMissions.ageOf(m.id),
+      canErase: m.tools.erase !== false, pieces: m.tools.pieces.slice(), piece: S.piece, tool: 'piece'
+    });
     TrainMissionUi.showGoals(m, S.mis.run.goals, document.body, missionHint);
   }
 
@@ -565,7 +601,7 @@
     clearTimeout(S.mis.timer);
     TrainMissionUi.hideGoals(); TrainMissionUi.close();
     S.mis = null; S.piece = 'straight';
-    TrainHud.setState({ mission: false, pieces: TrainHud.defaultPieces(), piece: S.piece });
+    TrainHud.setState({ mission: false, missionId: 0, missionAge: 0, canErase: true, pieces: TrainHud.defaultPieces(), piece: S.piece });
   }
 
   // ---- 열고 닫기 ----
@@ -618,8 +654,9 @@
     S.soundBits = TrainSound.mode();
     S.sched = TrainStore.scheduler({ save: saveNow, busy: function () { return S.game.stroking(); }, now: nowMs });
     S.opened = true;
+    S.hudState.running = null; S.lastHudBusy = false;
     showBudget();
-    TrainHud.setState({ sound: S.soundBits, speed: S.fast ? 'fast' : 'slow', dir: 1, train: S.game.trains[0] ? S.game.trains[0].kind : 'steam', warn: S.store.failed() });
+    TrainHud.setState({ sound: S.soundBits, speed: S.fast ? 'fast' : 'slow', dir: 1, train: S.game.trains[0] ? S.game.trains[0].kind : 'steam', warn: S.store.failed(), following: false, busy: false });
     quietHud();
     resize();
     if (opt.mission) { S.view.fit(0, 0, opt.mission.m.w - 1, opt.mission.m.h - 1); } else if (!parts.cam) { viewAll(); }

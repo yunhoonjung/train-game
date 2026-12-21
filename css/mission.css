@@ -1,9 +1,10 @@
-/* mission.css - 미션 목록, 목표 줄, 클리어 창(js/mission-ui.js). 구형 크롬용: grid, gap, min(), inset, 변수를 쓰지 않는다. 크기는 vw/vh와 % 위주. */
+/* mission.css - 미션 목록, 목표 줄, 클리어 창(js/mission-ui.js). 구형 크롬 호환(gap, inset, min() 미사용). */
 .ms { position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 40; font-family: sans-serif; color: #4e342e;
   -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
-.ms-list { background: #e8d9b5; display: flex; flex-direction: column; }
-.ms-top { height: 11vh; min-height: 56px; flex: none; display: flex; align-items: center; padding: 0 2vw; }
-.ms-btn { width: 9vh; height: 9vh; min-width: 56px; min-height: 56px; box-sizing: border-box; border-radius: 16px; border: 3px solid #b8741a; background: #ffb74d;
+.ms-list { background: #e8d9b5; display: flex; flex-direction: column; box-sizing: border-box;
+  padding: 8px 10px 16px; padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l); }
+.ms-top { height: 11vh; min-height: 44px; max-height: 64px; flex: none; display: flex; align-items: center; padding: 0 4px; }
+.ms-btn { width: 9vh; height: 9vh; min-width: 44px; min-height: 44px; box-sizing: border-box; border-radius: 16px; border: 3px solid #b8741a; background: #ffb74d;
   display: flex; align-items: center; justify-content: center; padding: 6px; }
 .ms-btn svg { width: 100%; height: 100%; }
 /* 6살/8살 탭: 위 줄 가운데. 눌린 탭은 초록 */
@@ -14,7 +15,7 @@
 .ms-top .ms-home { position: relative; z-index: 1; }
 .ms-pressed { -webkit-transform: scale(.93); transform: scale(.93); }
 
-.ms-grid { flex: 1; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; padding: 0 2vw 2vh; }
+.ms-grid { flex: 1; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; padding: 4px 0; min-height: 0; }
 .ms-card { width: 15%; margin: .6%; box-sizing: border-box; background: #fffaf0; border: 4px solid #e0a64a; border-radius: 18px; padding: 1vh 0;
   display: flex; flex-direction: column; align-items: center; justify-content: space-between; min-height: 28vh; }
 .ms-num { font-size: 4.4vh; font-weight: bold; line-height: 1; color: #8d6e4a; }
@@ -40,9 +41,19 @@
   .ms-num { font-size: 3.4vh; }
   .ms-star { width: 4vh; }
 }
+@media (max-height: 540px) and (orientation: landscape) {
+  .ms-top { height: 48px; }
+  .ms-top .ms-btn { width: 44px; height: 44px; border-radius: 12px; }
+  .ms-tab { font-size: 26px; }
+  .ms-card { min-height: 24vh; padding: 4px 0; border-radius: 14px; }
+  .ms-num { font-size: 20px; }
+  .ms-card8 .ms-num { font-size: 16px; }
+  .ms-fico { width: 20%; }
+  .ms-star { width: 18px; }
+}
 
-/* 목표 줄: 판 위 가운데 */
-.ms-goals { position: fixed; left: 0; right: 0; top: 8px; z-index: 30; display: flex; justify-content: center; pointer-events: none; }
+/* 목표 줄: 상단 슬림 필 바 바로 아래 가운데 */
+.ms-goals { position: fixed; left: 10px; right: 10px; left: var(--safe-l); right: var(--safe-r); top: 58px; top: calc(var(--safe-t) + var(--top-bar-h) + 6px); z-index: 30; display: flex; justify-content: center; pointer-events: none; }
 .ms-goal { position: relative; display: flex; align-items: center; margin: 0 6px; padding: 4px 10px; background: rgba(255, 250, 240, .95);
   border: 3px solid #e0a64a; border-radius: 16px; }
 .ms-ico { width: 44px; height: 44px; }
@@ -56,7 +67,8 @@
 @keyframes ms-pop { 0% { transform: scale(1); } 40% { transform: scale(1.3); } 100% { transform: scale(1); } }
 
 /* 클리어: 폭죽 2.5초 뒤 버튼 */
-.ms-clear { background: rgba(0, 0, 0, .35); display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; }
+.ms-clear { background: rgba(0, 0, 0, .35); display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; box-sizing: border-box;
+  padding: 8px 10px 16px; padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l); }
 .ms-bigstars { display: flex; margin-bottom: 4vh; }
 .ms-bigstars .ms-star { width: 14vh; max-width: 26vw; }
 .ms-row { display: flex; }
@@ -76,7 +88,7 @@
 }
 
 /* 힌트 전구(목표 줄 오른쪽)와 판 위 표시(js/play.js가 칸 위에 얹음) */
-.ms-bulb { pointer-events: auto; width: 8vh; height: 8vh; min-width: 48px; min-height: 48px; margin: 0 6px; box-sizing: border-box; padding: 4px; background: rgba(255, 250, 240, .95);
+.ms-bulb { pointer-events: auto; width: 44px; height: 44px; min-width: 44px; min-height: 44px; margin: 0 6px; box-sizing: border-box; padding: 4px; background: rgba(255, 250, 240, .95);
   border: 3px solid #f9a825; border-radius: 50%; touch-action: manipulation; }
 .ms-bulb svg { width: 100%; height: 100%; }
 .pl-mark { position: fixed; z-index: 20; pointer-events: none; box-sizing: border-box; border-radius: 50%; margin: 0;
@@ -89,7 +101,8 @@
 .pl-wait { background: #ff9800; border: 3px solid #fff; }
 @-webkit-keyframes pl-pulse { from { opacity: .45; } to { opacity: 1; } }
 @keyframes pl-pulse { from { opacity: .45; } to { opacity: 1; } }
-/* 작은 배치(hud 위 줄에 묶음 버튼과 기차로 가기가 있음): 목표 줄을 왼쪽 묶음 오른쪽부터 기차로 가기 왼쪽까지 안에 둔다 */
-@media (max-width: 899px), (max-height: 499px) {
-  .ms-goals { left: 72px; right: 140px; }
+@media (max-height: 499px) {
+  .ms-goal { margin: 0 4px; padding: 2px 8px; border-radius: 12px; }
+  .ms-goal .ms-ico { width: 30px; height: 30px; }
+  .ms-goal .ms-arrow { width: 20px; }
 }

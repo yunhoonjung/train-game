@@ -2,8 +2,8 @@
 DOM은 attach()에서만 쓴다. feed()는 가짜 이벤트로 Node에서 시험한다.
 
   var inp = TrainInput.create({ viewW: 1000, viewH: 600, dragIsTiny: fn });
-  inp.setSize(wPx, hPx)             // 화면 크기(외곽 56 판정용). 회전, 크기 변경 때
-  inp.feed({type:'down'|'move'|'up'|'cancel', id, x, y, t(ms), width(px, 없으면 생략)}) -> 손짓 배열
+  inp.setSize(wPx, hPx, guard)      // 화면 크기와 파지 가드({edgeX, edgeY}, 생략 시 8/8px). 회전, 크기 변경 때
+  inp.feed({type:'down'|'move'|'up'|'cancel', id, x, y, t(ms), width(px, 없으면 생략), height(px, 없으면 생략)}) -> 손짓 배열
   inp.tick(tMs) -> 손짓 배열         // 길게 누르기. 프레임마다
   inp.cancelAll() -> 손짓 배열       // 화면이 숨겨질 때 등. 진행 중인 손짓을 취소로 끝낸다
   inp.attach(el, onGestures)         // 브라우저 전용. 포인터 이벤트를 feed에 넘기고 결과를 onGestures(배열)로 준다
@@ -31,14 +31,15 @@ DOM은 attach()에서만 쓴다. feed()는 가짜 이벤트로 Node에서 시험
   var TAP_MAX_MS = 350;          // 톡: 누른 지 이 안에 뗌
   var MOVE_PX = 10;              // 이만큼 움직이면 톡/길게가 아니라 끌기
   var LONG_MS = 600;             // 길게
-  var EDGE_PX = 56;              // 외곽
+  var DEFAULT_EDGE_X = 8;          // 기본 외곽 파지 가드(모바일 8px, 태블릿은 setSize guard로 30/20px)
+  var DEFAULT_EDGE_Y = 8;
   var EDGE_INWARD_PX = 26;       // 외곽에서 시작한 끌기: 안쪽으로 이만큼
   var EDGE_ANY_PX = 40;          // 또는 아무 방향 이만큼
   var TWO_MOVE_PX = 12;          // 두 손가락: 둘 다 이만큼
   var STILL_PX = 6;              // 가만히 있는 손가락 기준(2-3의 5번)
   var STILL_DRAG_PX = 24;        // 다른 손가락이 이만큼 움직이면 긋기(2-3의 5번)
   var SECOND_CANCEL_MS = 150;    // 긋기 시작 뒤 이 안에 둘째 손가락이 닿으면 두 손가락으로 다시 판정(2-3의 6번)
-  var PALM_WIDTH_PX = 60;        // 접촉 크기가 이보다 크면 손바닥
+  var PALM_WIDTH_PX = 42;        // 접촉 폭/높이가 이 이상이면 손바닥(즉시 무시)
   var MAX_FINGERS = 2;           // 셋째부터 무시
   var VELOCITY_WINDOW_MS = 80;   // 속도 평균 구간
   var SAMPLES = 12;              // 속도용 최근 위치 개수
@@ -67,6 +68,8 @@ DOM은 attach()에서만 쓴다. feed()는 가짜 이벤트로 Node에서 시험
   function create(opts) {
     opts = opts || {};
     var viewW = opts.viewW || 1000, viewH = opts.viewH || 600;
+    var edgeX = typeof opts.edgeX === 'number' ? opts.edgeX : DEFAULT_EDGE_X;
+    var edgeY = typeof opts.edgeY === 'number' ? opts.edgeY : DEFAULT_EDGE_Y;
     var dragIsTiny = opts.dragIsTiny || function () { return true; };
     var secondAnytime = opts.secondAnytime || function () { return false; };   // true면 끌기(이동) 중 둘째 손가락이 언제 닿아도 두 손가락으로 넘어간다
 
@@ -82,15 +85,15 @@ DOM은 attach()에서만 쓴다. feed()는 가짜 이벤트로 Node에서 시험
     function emit(g) { if (!out) { out = []; } out.push(g); }
     function flush() { var r = out || EMPTY; out = null; return r; }
 
-    function isEdge(x, y) { return x < EDGE_PX || x > viewW - EDGE_PX || y < EDGE_PX || y > viewH - EDGE_PX; }
+    function isEdge(x, y) { return x < edgeX || x > viewW - edgeX || y < edgeY || y > viewH - edgeY; }
 
     // 외곽에서 시작한 손가락이 시작 자리에서 가장 가까운 가장자리 쪽으로 안쪽 몇 px 갔는지
     function inwardPx(f) {
       var d = 0;
-      if (f.x0 < EDGE_PX) { d = Math.max(d, f.x - f.x0); }
-      if (f.x0 > viewW - EDGE_PX) { d = Math.max(d, f.x0 - f.x); }
-      if (f.y0 < EDGE_PX) { d = Math.max(d, f.y - f.y0); }
-      if (f.y0 > viewH - EDGE_PX) { d = Math.max(d, f.y0 - f.y); }
+      if (f.x0 < edgeX) { d = Math.max(d, f.x - f.x0); }
+      if (f.x0 > viewW - edgeX) { d = Math.max(d, f.x0 - f.x); }
+      if (f.y0 < edgeY) { d = Math.max(d, f.y - f.y0); }
+      if (f.y0 > viewH - edgeY) { d = Math.max(d, f.y0 - f.y); }
       return d;
     }
 
@@ -121,7 +124,10 @@ DOM은 attach()에서만 쓴다. feed()는 가짜 이벤트로 Node에서 시험
     // ---- 손가락이 닿음
     function onDown(ev) {
       if (fingers[ev.id]) { onCancel(ev); }               // 떼는 이벤트를 놓친 경우
-      if (ev.width > PALM_WIDTH_PX) { newFinger(ev, 'ignored'); return; }
+      if ((ev.width !== undefined && ev.width >= PALM_WIDTH_PX) || (ev.height !== undefined && ev.height >= PALM_WIDTH_PX)) {
+        newFinger(ev, 'ignored');
+        return;
+      }
       var other = otherActive(null);
       var n = countActive();
       if (twoLock || n >= MAX_FINGERS) { newFinger(ev, 'ignored'); return; }
@@ -229,8 +235,17 @@ DOM은 attach()에서만 쓴다. feed()는 가짜 이벤트로 Node에서 시험
 
     var api = {};
 
-    /** 화면 크기(px)를 알려 준다. 외곽 56 판정에 쓴다. */
-    api.setSize = function (wPx, hPx) { viewW = wPx; viewH = hPx; };
+    /** 화면 크기(px)와 외곽 파지 가드({edgeX, edgeY}, 생략 시 8/8)를 정한다. */
+    api.setSize = function (wPx, hPx, guard) {
+      viewW = wPx; viewH = hPx;
+      if (guard) {
+        edgeX = typeof guard.edgeX === 'number' ? guard.edgeX : DEFAULT_EDGE_X;
+        edgeY = typeof guard.edgeY === 'number' ? guard.edgeY : DEFAULT_EDGE_Y;
+      } else {
+        edgeX = DEFAULT_EDGE_X;
+        edgeY = DEFAULT_EDGE_Y;
+      }
+    };
 
     /** 포인터 이벤트 하나를 넣는다. 나온 손짓 배열을 돌려준다. ev = {type, id, x, y, t, width}. */
     api.feed = function (ev) {
@@ -269,7 +284,7 @@ DOM은 attach()에서만 쓴다. feed()는 가짜 이벤트로 Node에서 시험
     api.attach = function (el, onGestures) {
       function send(type, e) {
         if (e.preventDefault) { e.preventDefault(); }
-        var r = api.feed({ type: type, id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, width: e.width });
+        var r = api.feed({ type: type, id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, width: e.width, height: e.height });
         if (r.length) { onGestures(r); }
       }
       el.addEventListener('pointerdown', function (e) {

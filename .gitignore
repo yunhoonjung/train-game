@@ -1,6 +1,9 @@
 # 개인 계획과 작업 기록은 공개 저장소에 올리지 않는다
 CLAUDE.md
+GEMINI.md
 STATUS.md
 STATUS-archive.md
 docs/
 .claude/
+.gemini/
+.agents/

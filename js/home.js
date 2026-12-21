@@ -18,10 +18,17 @@
 
   // ---- 기준값(SPEC 3-4, 3-5의 크기표. 화면 높이로 층을 고르고 폭이 모자라면 줄인다) ----
   var TIERS = [
-    { minH: 620, title: 72, btnW: 280, btnH: 220, nameW: 360, nameH: 64, cardW: 280, cardH: 300, cardGap: 20, cardTop: 180, ok: 96, x: 72, okBottom: 60, slotW: 230, slotH: 250, slotGap: 16, close: 72 },
-    { minH: 320, title: 40, btnW: 180, btnH: 130, nameW: 280, nameH: 48, cardW: 183, cardH: 200, cardGap: 12, cardTop: 24, ok: 72, x: 56, okBottom: 16, slotW: 145, slotH: 136, slotGap: 10, close: 56 },
-    { minH: 0, title: 32, btnW: 160, btnH: 104, nameW: 260, nameH: 48, cardW: 158, cardH: 150, cardGap: 12, cardTop: 20, ok: 64, x: 56, okBottom: 12, slotW: 125, slotH: 100, slotGap: 8, close: 48 }
+    { minH: 620, title: 72, btnW: 280, btnH: 220, nameW: 360, nameH: 64, cardW: 280, cardH: 300, cardGap: 20, cardTop: 180, ok: 96, x: 72, okBottom: 40, slotW: 230, slotH: 250, slotGap: 16, close: 72 },
+    { minH: 320, title: 40, btnW: 180, btnH: 130, nameW: 280, nameH: 48, cardW: 183, cardH: 200, cardGap: 12, cardTop: 24, ok: 68, x: 52, okBottom: 10, slotW: 145, slotH: 136, slotGap: 10, close: 50 },
+    { minH: 0, title: 32, btnW: 160, btnH: 104, nameW: 260, nameH: 48, cardW: 158, cardH: 150, cardGap: 12, cardTop: 20, ok: 60, x: 48, okBottom: 8, slotW: 125, slotH: 100, slotGap: 8, close: 46 }
   ];
+  var PROFILE_SAFE = {
+    'phone-portrait':   { l: 10, r: 10, t: 8, b: 16 },
+    'phone-landscape':  { l: 12, r: 12, t: 8, b: 6 },
+    'tablet-portrait':  { l: 28, r: 28, t: 8, b: 18 },
+    'tablet-landscape': { l: 30, r: 30, t: 8, b: 16 }
+  };
+  var WIDE_PHONE_MIN_W = 740, WIDE_PHONE_BEZEL_X = 44;
   var DPR_MAX = 1.5;               // 화면 배율 상한
   var TAP_MAX_MS = 450;            // 이보다 오래 누르면 톡으로 치지 않음
   var TAP_SLOP_PX = 22;            // 누른 자리에서 이만큼 넘게 움직이면 톡 아님
@@ -29,7 +36,7 @@
   var UNDO_MS = 5000;              // 지운 뒤 되돌리기 버튼이 보이는 시간
   var NAME_MAX = 8;                // 이름 최대 글자
   var TITLE_DEFAULT = '기찻길 공작소', TITLE_SUFFIX = '의 기찻길', CREDIT = '© 2026 효효아빠';
-  var SLOTS = 10, SLOT_COLS = 5;
+  var SLOTS = 10, SLOT_COLS = 5, MAX_PLANKS = 5;
   var SLOT_BTN = 44;               // 복사 버튼 크기(보관함만 44)
   var TRAIN_SPEED = 0.16;          // 첫 화면 기차 속도(화면 폭/초)
   var CARD_TRAIN_CELLS = 1.6;      // 카드 기차 속도(칸/초)
@@ -64,7 +71,7 @@
   var S = {
     store: null, onChoose: null, opt: null, open: false,
     screen: 'title',                    // 'title' | 'shelf' | 'newboard'
-    tier: TIERS[0], w: 0, h: 0, dpr: 1,
+    tier: TIERS[0], profile: 'tablet-landscape', safe: { l: 30, r: 30, t: 8, b: 16 }, w: 0, h: 0, dpr: 1,
     name: '',                           // 저장된 이름(최대 8자)
     composing: false,
     rootEl: null, screens: {},          // screens.title/shelf/newboard = 화면 div
@@ -91,8 +98,35 @@
     if (on && !has) { e.className += ' ' + name; }
     if (!on && has) { e.className = (' ' + e.className + ' ').replace(' ' + name + ' ', ' ').replace(/^\s+|\s+$/g, ''); }
   }
-  function pickTier(h) {
+  function detectProfile(w, h) {
+    if (window.TrainHud && window.TrainHud.detectProfile) { return window.TrainHud.detectProfile(w, h); }
+    if (w > h && h <= 540) { return 'phone-landscape'; }
+    if (w <= 600 && h >= w) { return 'phone-portrait'; }
+    if (w > h && h > 540) { return 'tablet-landscape'; }
+    return 'tablet-portrait';
+  }
+  function syncProfile(w, h) {
+    var p = detectProfile(w, h), wide = (p === 'phone-landscape' && w >= WIDE_PHONE_MIN_W), def = PROFILE_SAFE[p], cs;
+    var docEl = document.documentElement;
+    if (docEl) {
+      docEl.setAttribute('data-profile', p);
+      if (wide) { docEl.setAttribute('data-wide-phone', '1'); } else { docEl.removeAttribute('data-wide-phone'); }
+    }
+    S.profile = p;
+    S.safe = { l: wide ? WIDE_PHONE_BEZEL_X : def.l, r: wide ? WIDE_PHONE_BEZEL_X : def.r, t: def.t, b: def.b };
+    if (S.rootEl && window.getComputedStyle) {
+      cs = window.getComputedStyle(S.rootEl);
+      S.safe.l = Math.max(S.safe.l, parseFloat(cs.paddingLeft) || 0);
+      S.safe.r = Math.max(S.safe.r, parseFloat(cs.paddingRight) || 0);
+      S.safe.t = Math.max(S.safe.t, parseFloat(cs.paddingTop) || 0);
+      S.safe.b = Math.max(S.safe.b, parseFloat(cs.paddingBottom) || 0);
+    }
+  }
+  function pickTier(w, h, profile) {
     var i;
+    if ((profile === 'phone-portrait' || profile === 'phone-landscape') && Math.min(w, h) < 580) {
+      return h >= 320 ? TIERS[1] : TIERS[2];
+    }
     for (i = 0; i < TIERS.length; i++) { if (h >= TIERS[i].minH) { return TIERS[i]; } }
     return TIERS[TIERS.length - 1];
   }
@@ -165,7 +199,8 @@
   function layout() {
     S.w = S.rootEl.clientWidth || window.innerWidth; S.h = S.rootEl.clientHeight || window.innerHeight;
     S.dpr = Math.min(window.devicePixelRatio || 1, DPR_MAX);
-    S.tier = pickTier(S.h);
+    syncProfile(S.w, S.h);
+    S.tier = pickTier(S.w, S.h, S.profile);
     if (S.screen === 'title') { layoutTitle(); }
     else if (S.screen === 'shelf') { layoutShelf(); }
     else { layoutNewBoard(); }
@@ -219,30 +254,32 @@
   }
 
   function layoutTitle(keepBg) {
-    var t = S.title, T = S.tier, W = S.w, H = S.h, text, n, fs, signW, signH, nameH = T.nameH, btnH = T.btnH, footH = 16, total, gap, y, bw, bx, pw, hasM = !!S.opt.missions;
+    var t = S.title, T = S.tier, W = S.w, H = S.h, sf = S.safe, availW = W - sf.l - sf.r, availH = H - sf.t - sf.b;
+    var text, n, fs, signW, signH, nameH = T.nameH, btnH = T.btnH, footH = 16, total, gap, y, bw, bx, pw, hasM = !!S.opt.missions, nb = hasM ? 3 : 2, bGap = availW < 420 ? 12 : 24;
     text = S.name ? S.name + TITLE_SUFFIX : TITLE_DEFAULT;
     n = text.length;
-    fs = Math.min(T.title, (W * 0.92) / (n * 1.05 + 1.6));
+    fs = Math.min(T.title, (availW * 0.94) / (n * 1.05 + 1.6));
     signH = fs * 1.5; signW = fs * (n * 1.05 + 1.6);
     t.sign.textContent = text; t.sign.style.fontSize = px(fs); t.sign.style.lineHeight = px(signH - 8);
+    bw = Math.min(T.btnW, (availW - bGap * (nb - 1)) / nb);
+    btnH = Math.min(T.btnH, Math.max(88, bw * 1.15));
     total = signH + nameH + btnH;
-    gap = clamp((H - total - footH - 24) / 4, 4, 40);
-    y = gap;
-    place(t.sign, (W - signW) / 2, y, signW, signH);
+    gap = clamp((availH - total - footH - 12) / 4, 4, 40);
+    y = sf.t + gap;
+    place(t.sign, sf.l + (availW - signW) / 2, y, signW, signH);
     place(t.postL, W / 2 - signW * 0.3, y + signH, 10, gap * 0.5 + 4); place(t.postR, W / 2 + signW * 0.3 - 10, y + signH, 10, gap * 0.5 + 4);
     y += signH + gap;
-    pw = Math.min(T.nameW, W - 24);
-    place(t.nameBox, (W - pw) / 2, y, pw, nameH);
+    pw = Math.min(T.nameW, availW);
+    place(t.nameBox, sf.l + (availW - pw) / 2, y, pw, nameH);
     t.input.style.fontSize = px(nameH * 0.45);
     if (t.input.value !== S.name && !S.composing && document.activeElement !== t.input) { t.input.value = S.name; }
     y += nameH + gap;
-    bw = Math.min(T.btnW, (W - 48) / (hasM ? 3 : 2));
-    bx = (W - (bw * (hasM ? 3 : 2) + 24 * (hasM ? 2 : 1))) / 2;
-    place(t.play, bx, y, bw, btnH); bx += bw + 24;
-    place(t.shelf, bx, y, bw, btnH); bx += bw + 24;
+    bx = sf.l + (availW - (bw * nb + bGap * (nb - 1))) / 2;
+    place(t.play, bx, y, bw, btnH); bx += bw + bGap;
+    place(t.shelf, bx, y, bw, btnH); bx += bw + bGap;
     t.missions.style.display = hasM ? '' : 'none';
     place(t.missions, bx, y, bw, btnH);
-    t.foot.style.top = px(H - footH - 6); t.foot.style.fontSize = px(Math.max(11, Math.min(15, H * 0.02)));
+    t.foot.style.top = px(H - sf.b - footH - 2); t.foot.style.fontSize = px(Math.max(11, Math.min(15, H * 0.02)));
     if (!keepBg) { sizeTitleBg(); }
   }
 
@@ -331,9 +368,9 @@
 
   /* ---------- 보관함 ---------- */
   function buildShelf() {
-    var el = S.screens.shelf;
-    S.shelf = { slots: [], planks: [], pick: null, undo: null, undoTimer: 0, thumbs: {}, queue: [], queueTimer: 0, bounce: -1, closeBtn: null, banner: null };
-    S.shelf.planks.push(make('div', 'hm-plank', el), make('div', 'hm-plank', el));
+    var el = S.screens.shelf, r;
+    S.shelf = { slots: [], planks: [], cols: SLOT_COLS, pick: null, undo: null, undoTimer: 0, thumbs: {}, queue: [], queueTimer: 0, bounce: -1, closeBtn: null, banner: null };
+    for (r = 0; r < MAX_PLANKS; r++) { S.shelf.planks.push(make('div', 'hm-plank', el)); }
     S.shelf.closeBtn = button(el, 'hm-gray hm-round', ICONS.close, '닫기', closeShelf);
   }
   function openShelf(pickMode, pending) {      // pending: 비울 칸 고르기 뒤 이어서 할 일 {kind:'new', boardId, slotHint} 또는 {kind:'copy', n}
@@ -360,23 +397,28 @@
   }
 
   function layoutShelf() {
-    var sh = S.shelf, T = S.tier, W = S.w, H = S.h, closeS = T.close, g = T.slotGap, topPad = closeS + 8, cw, ch, gridW, x0, y0, r, i, pl;
-    cw = Math.min(T.slotW, (W - 16 - g * (SLOT_COLS - 1)) / SLOT_COLS);
-    ch = Math.min(T.slotH, (H - topPad - 16 - g - 12) / 2);
-    gridW = cw * SLOT_COLS + g * (SLOT_COLS - 1);
-    x0 = (W - gridW) / 2; y0 = topPad + 4;
+    var sh = S.shelf, T = S.tier, W = S.w, H = S.h, sf = S.safe, availW = W - sf.l - sf.r;
+    var closeS = T.close, g = T.slotGap, cols = (S.profile === 'phone-portrait') ? 2 : SLOT_COLS, rows = SLOTS / cols;
+    var topPad = sf.t + closeS + 6, cw, ch, gridW, x0, y0, r, i, pl;
+    sh.cols = cols;
+    cw = Math.min(cols === 2 ? 200 : T.slotW, (availW - g * (cols - 1)) / cols);
+    ch = Math.min(T.slotH, cw * 1.15, (H - topPad - sf.b - g * (rows - 1) - 12) / rows);
+    gridW = cw * cols + g * (cols - 1);
+    x0 = sf.l + (availW - gridW) / 2;
+    y0 = topPad + Math.max(2, (H - topPad - sf.b - (ch * rows + g * (rows - 1)) - 8) / 2);
     sh.cw = cw; sh.ch = ch; sh.x0 = x0; sh.y0 = y0; sh.g = g;
-    for (r = 0; r < 2; r++) {
+    for (r = 0; r < sh.planks.length; r++) {
       pl = sh.planks[r];
-      place(pl, x0 - 6, y0 + r * (ch + g) + ch - 4, gridW + 12, 12);
+      pl.style.display = r < rows ? '' : 'none';
+      if (r < rows) { place(pl, x0 - 6, y0 + r * (ch + g) + ch - 4, gridW + 12, 12); }
     }
-    place(sh.closeBtn, W - closeS - 8, 4, closeS, closeS);
+    place(sh.closeBtn, W - sf.r - closeS, sf.t, closeS, closeS);
     for (i = 0; i < sh.slots.length; i++) { placeSlot(sh.slots[i], i); }
-    if (sh.banner) { place(sh.banner, 8, 4, closeS, closeS); }
+    if (sh.banner) { place(sh.banner, sf.l, sf.t, closeS, closeS); }
     scheduleThumbs();
   }
   function placeSlot(s, i) {
-    var sh = S.shelf, col = i % SLOT_COLS, row = (i - col) / SLOT_COLS;
+    var sh = S.shelf, cols = sh.cols || SLOT_COLS, col = i % cols, row = (i - col) / cols;
     place(s.el, sh.x0 + col * (sh.cw + sh.g), sh.y0 + row * (sh.ch + sh.g), sh.cw, sh.ch);
     if (s.copyBtn) { place(s.copyBtn, sh.cw - SLOT_BTN - 2, sh.ch - SLOT_BTN - 2, SLOT_BTN, SLOT_BTN); }
     if (s.aux) { var a = Math.min(48, sh.cw * 0.5); place(s.aux, (sh.cw - a) / 2, (sh.ch - a) / 2, a, a); }
@@ -522,23 +564,32 @@
   }
 
   function layoutNewBoard() {
-    var nb = S.nb, T = S.tier, W = S.w, H = S.h, g = T.cardGap, ok = T.ok, xs = T.x, f, cw, ch, top, x0, i, c, inner, hasX;
-    f = Math.min(1, (W - 24 - 3 * g) / (4 * T.cardW), (H - T.cardTop - ok - T.okBottom - 20) / T.cardH);
-    cw = T.cardW * f; ch = T.cardH * f; top = T.cardTop;
-    if (top + ch + ok + T.okBottom + 12 > H) { top = Math.max(6, H - ch - ok - T.okBottom - 12); }
-    x0 = (W - (cw * 4 + g * 3)) / 2;
+    var nb = S.nb, T = S.tier, W = S.w, H = S.h, sf = S.safe, availW = W - sf.l - sf.r;
+    var g = T.cardGap, ok = T.ok, xs = T.x, cols = (S.profile === 'phone-portrait') ? 2 : 4, rows = Math.ceil(nb.cards.length / cols);
+    var availGridH = H - sf.t - sf.b - ok - T.okBottom - 16, cw, ch, top, x0, i, col, row, c, inner, hasX;
+    if (cols === 2) {
+      cw = Math.min(200, (availW - g) / 2);
+      ch = Math.min(cw * 1.05, (availGridH - g * (rows - 1)) / rows);
+      top = sf.t + Math.max(8, (availGridH - (ch * rows + g * (rows - 1))) / 2);
+    } else {
+      var f = Math.min(1, (availW - (cols - 1) * g) / (cols * T.cardW), availGridH / T.cardH);
+      cw = T.cardW * f; ch = T.cardH * f; top = Math.max(sf.t + 6, T.cardTop);
+      if (top + ch + ok + T.okBottom + sf.b + 8 > H) { top = Math.max(sf.t + 6, H - sf.b - ch - ok - T.okBottom - 8); }
+    }
+    x0 = sf.l + (availW - (cw * cols + g * (cols - 1))) / 2;
     for (i = 0; i < nb.cards.length; i++) {
       c = nb.cards[i];
-      place(c.el, x0 + i * (cw + g), top, cw, ch);
+      col = i % cols; row = (i - col) / cols;
+      place(c.el, x0 + col * (cw + g), top + row * (ch + g), cw, ch);
       setClass(c.el, 'hm-sel', i === nb.sel);
       inner = { w: Math.max(10, cw - 12), h: Math.max(10, ch - 12) };
       if (c.w !== inner.w || c.h !== inner.h || c.dpr !== S.dpr) { prepareCard(c, inner.w, inner.h); }
       drawCard(c, 0);
     }
-    place(nb.okBtn, (W - ok) / 2, H - ok - T.okBottom, ok, ok);
+    place(nb.okBtn, (W - ok) / 2, H - sf.b - ok - T.okBottom, ok, ok);
     hasX = !nb.hideX;
     nb.xBtn.style.display = hasX ? '' : 'none';
-    place(nb.xBtn, 16, H - xs - T.okBottom, xs, xs);
+    place(nb.xBtn, sf.l + 4, H - sf.b - xs - T.okBottom, xs, xs);
   }
   function prepareCard(c, w, h) {      // 카드 그림을 한 번 그려 base에 둔다. 판 자료의 길은 칸 좌표로 px 변환해 둔다
     var cv = sizedCanvas(w, h), p = c.board.p || [], minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, i, cols, rows, z, ox, oy, def, pts, k;

@@ -53,18 +53,34 @@ test('끌기: 10 이상', () => {
   assert.equal(r.log[0].x0, 500); r.move(1, 530, 300); r.up(1, 530, 300);
   assert.deepEqual(r.types(), ['dragStart', 'dragMove', 'dragEnd']);
 });
-test('외곽 시작: 길게는 인정하지 않음', () => {
-  const r = rig(); r.down(1, 20, 300); r.wait(900); assert.deepEqual(r.types(), []);
+test('외곽 시작(태블릿 30/20): 길게는 인정하지 않음', () => {
+  const r = rig({ edgeX: 30, edgeY: 20 }); r.down(1, 20, 300); r.wait(900); assert.deepEqual(r.types(), []);
 });
-test('외곽 시작: 안쪽 26 또는 아무 방향 40에서 끌기, 그 전은 쥔 손가락', () => {
-  let r = rig(); r.down(1, 20, 300); r.move(1, 40, 300); assert.equal(r.count('dragStart'), 0);
+test('외곽 시작(태블릿 30/20): 안쪽 26 또는 아무 방향 40에서 끌기, 그 전은 쥔 손가락', () => {
+  let r = rig({ edgeX: 30, edgeY: 20 }); r.down(1, 20, 300); r.move(1, 40, 300); assert.equal(r.count('dragStart'), 0);
   r.move(1, 47, 300); assert.equal(r.count('dragStart'), 1);
-  r = rig(); r.down(1, 20, 300); r.move(1, 20, 335); assert.equal(r.count('dragStart'), 0); // 가장자리를 따라 35
+  r = rig({ edgeX: 30, edgeY: 20 }); r.down(1, 20, 300); r.move(1, 20, 335); assert.equal(r.count('dragStart'), 0); // 가장자리를 따라 35
   r.move(1, 20, 342); assert.equal(r.count('dragStart'), 1);
-  r = rig(); r.down(1, 20, 300); r.move(1, 0, 300); r.move(1, 0, 320); assert.equal(r.count('dragStart'), 0); // 바깥쪽
+  r = rig({ edgeX: 30, edgeY: 20 }); r.down(1, 20, 300); r.move(1, 0, 300); r.move(1, 0, 320); assert.equal(r.count('dragStart'), 0); // 바깥쪽
 });
 test('외곽 시작이어도 톡은 인정', () => {
-  const r = rig(); r.down(1, 20, 300); r.wait(100); r.up(1, 20, 300); assert.deepEqual(r.types(), ['tap']);
+  const r = rig({ edgeX: 30, edgeY: 20 }); r.down(1, 20, 300); r.wait(100); r.up(1, 20, 300); assert.deepEqual(r.types(), ['tap']);
+});
+test('M1 파지 가드: 모바일 기본 8/8px, 태블릿 30/20px, setSize 갱신', () => {
+  // 모바일 기본(8/8): x=4, y=4는 외곽, x=20, y=15는 안쪽
+  const m = rig();
+  m.down(1, 4, 300); m.wait(700); assert.deepEqual(m.types(), []); m.up(1, 4, 300);
+  m.clear(); m.down(2, 500, 4); m.wait(700); assert.deepEqual(m.types(), []); m.up(2, 500, 4);
+  m.clear(); m.down(3, 20, 15); m.wait(700); assert.deepEqual(m.types(), ['long']); m.up(3, 20, 15);
+  // 태블릿(30/20)으로 setSize
+  m.clear(); m.inp.setSize(1000, 600, { edgeX: 30, edgeY: 20 });
+  m.down(4, 29, 300); m.wait(700); assert.deepEqual(m.types(), []); m.up(4, 29, 300);
+  m.clear(); m.down(5, 500, 19); m.wait(700); assert.deepEqual(m.types(), []); m.up(5, 500, 19);
+  m.clear(); m.down(6, 500, 581); m.wait(700); assert.deepEqual(m.types(), []); m.up(6, 500, 581);
+  m.clear(); m.down(7, 30, 20); m.wait(700); assert.deepEqual(m.types(), ['long']); m.up(7, 30, 20);
+  // guard 생략 시 8/8로 복귀
+  m.clear(); m.inp.setSize(1000, 600);
+  m.down(8, 20, 300); m.wait(700); assert.deepEqual(m.types(), ['long']); m.up(8, 20, 300);
 });
 test('두 손가락: 둘 다 12 이상, 가운데 이동과 확대 비율', () => {
   const r = rig(); r.down(1, 400, 300); r.down(2, 600, 300);
@@ -75,16 +91,17 @@ test('두 손가락: 둘 다 12 이상, 가운데 이동과 확대 비율', () =
   const last = r.log[r.log.length - 1]; assert.equal(last.type, 'twoMove');
   assert.ok(Math.abs(last.scale - 300 / 250) < 1e-9);
 });
-test('무시: 셋째 손가락, 손바닥(width>60)', () => {
+test('무시: 셋째 손가락, 손바닥(width>=42 또는 height>=42)', () => {
   const r = rig(); r.down(1, 300, 300); r.down(2, 600, 300); r.down(3, 450, 200);
   r.move(3, 450, 260); r.up(3, 450, 260); assert.deepEqual(r.types(), []);
-  const q = rig(); q.down(1, 500, 300, { width: 80 }); q.move(1, 500, 400); q.up(1, 500, 400); assert.deepEqual(q.types(), []);
-  q.down(2, 500, 300, { width: 40 }); q.up(2, 500, 300); assert.deepEqual(q.types(), ['tap']);
+  const q = rig(); q.down(1, 500, 300, { width: 42 }); q.move(1, 500, 400); q.up(1, 500, 400); assert.deepEqual(q.types(), []);
+  q.down(2, 500, 300, { height: 42 }); q.move(2, 500, 400); q.up(2, 500, 400); assert.deepEqual(q.types(), []);
+  q.down(3, 500, 300, { width: 41, height: 41 }); q.up(3, 500, 300); assert.deepEqual(q.types(), ['tap']);
 });
 
 // ---- 2-3 부딪힘 (입력이 가리는 것)
 test('2-3 #1: 외곽에서는 길게를 인정하지 않고 톡은 됨(연필 버튼은 play가 처리)', () => {
-  const r = rig(); r.down(1, 990, 300); r.wait(700); r.up(1, 990, 300); assert.deepEqual(r.types(), []);
+  const r = rig({ edgeX: 30, edgeY: 20 }); r.down(1, 990, 300); r.wait(700); r.up(1, 990, 300); assert.deepEqual(r.types(), []);
 });
 test('2-3 #5: 한쪽이 6 미만, 다른 쪽 24 이상이면 긋기', () => {
   const r = rig(); r.down(1, 300, 300); r.down(2, 600, 300); r.move(2, 600, 315);
@@ -109,7 +126,7 @@ test('2-3 #7: 두 손가락 한쪽을 떼도 남은 손가락은 다 뗄 때까�
   r.up(2, 600, 450); r.up(3, 200, 400);
   r.down(4, 500, 300); r.move(4, 540, 300); assert.equal(r.count('dragStart'), 1);
   // 쥔 손가락이 남아 있으면 잠금이 풀린다
-  const q = rig(); q.down(9, 20, 300); q.down(1, 400, 300); q.move(1, 400, 330); q.up(1, 400, 330); // 쥔 + 긋기
+  const q = rig({ edgeX: 30, edgeY: 20 }); q.down(9, 20, 300); q.down(1, 400, 300); q.move(1, 400, 330); q.up(1, 400, 330); // 쥔 + 긋기
   assert.equal(q.count('dragStart'), 1);
 });
 test('2-3 #14: 길게가 뜬 뒤라도 10 이상 움직이면 끌기', () => {
@@ -131,7 +148,7 @@ test('cancelAll: 진행 중 긋기를 취소하고 이어서 정상 시작', () 
 test('2-6 #2: 왼쪽 가장자리를 쥐고 8px씩 흔들며 다른 손가락으로 5칸 긋기 -> 5칸, 이동 0', () => {
   const view = TrainView.create({ layout: 'big' }); view.setViewport(1000, 600, { top: 0, bottom: 0 });
   view.setCamera([64, 64, 72]);
-  const r = rig(); r.down(1, 20, 300);
+  const r = rig({ edgeX: 30, edgeY: 20 }); r.down(1, 20, 300);
   let id2 = 2; r.down(id2, 400, 300);
   const cells = new Set(); let two = 0, pan = 0;
   for (let i = 0; i <= 5 * 72; i += 8) {

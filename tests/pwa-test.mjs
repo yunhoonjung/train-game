@@ -29,7 +29,7 @@ function makeServer(port, opts) {
     const f = path.join(ROOT, rel);
     if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end('nf'); }
     let body = fs.readFileSync(f);
-    if (rel === 'sw.js' && opts.swVersion) body = Buffer.from(body.toString().replace("'v8'", `'${opts.swVersion}'`));
+    if (rel === 'sw.js' && opts.swVersion) body = Buffer.from(body.toString().replace(/(CACHE_VERSION\s*=\s*)'v\d+'/, `$1'${opts.swVersion}'`));
     res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
     res.end(body);
   });
@@ -139,15 +139,18 @@ const EXPECT = ['/train-game/', '/train-game/index.html', '/train-game/manifest.
 }
 // 시험 4
 {
+  const mVer = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8').match(/CACHE_VERSION\s*=\s*'(v(\d+))'/);
+  if (!mVer) throw new Error('CACHE_VERSION not found in sw.js');
+  const curVer = mVer[1], nextVer = 'v' + (Number(mVer[2]) + 1);
   const prof = tmpProfile('c'); const opts = { missing: new Set() }; const srv = await makeServer(PORT, opts); const br = await launch(prof);
   try {
     const t = await br.newTab(BASE); await waitReady(t);
     const before = Object.keys(await cacheInfo(t));
-    opts.swVersion = 'v9';
+    opts.swVersion = nextVer;
     await t.eval(`navigator.serviceWorker.getRegistration().then(r=>r.update())`);
-    let after = []; for (let i = 0; i < 20; i++) { await sleep(500); after = Object.keys(await cacheInfo(t)); if (after.length === 1 && after[0].endsWith('v8')) break; }
+    let after = []; for (let i = 0; i < 20; i++) { await sleep(500); after = Object.keys(await cacheInfo(t)); if (after.length === 1 && after[0].endsWith(nextVer)) break; }
     const ctl = await t.eval(`navigator.serviceWorker.getRegistration().then(r=>r.active.state)`);
-    rec('4 캐시 버전 교체', before.join() === 'train-game-v8' && after.join() === 'train-game-v9', `전=${before} 후=${after} sw=${ctl}`);
+    rec('4 캐시 버전 교체', before.join() === 'train-game-' + curVer && after.join() === 'train-game-' + nextVer, `전=${before} 후=${after} sw=${ctl}`);
     await t.close();
   } catch (e) { rec('시험 4 실행 오류', false, e.stack); }
   await br.kill(); await srv.close(); rmrf(prof);
