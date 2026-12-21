@@ -236,6 +236,16 @@
     return true;
   }
 
+  // 같은 분기 카드를 든 채 놓인 분기를 톡 = 90도 회전. 교차(돌려도 같은 모양)는 false라 전환으로 넘어간다.
+  // 차량이 걸친 칸은 회전이 막히므로 안 되는 소리만 낸다
+  function tapSpin(x, y) {
+    var g = S.game, p = g.get(x, y);
+    if (p.t === 'cross') { return false; }
+    if (g.rotate(x, y)) { return true; }
+    TrainSound.play('nope');
+    return true;
+  }
+
   // 미션의 고정, 돌리기 칸을 톡(막힌 칸은 아무 일 없음)
   function tapLocked(x, y, rule) {
     if (rule === 'turn' && S.tool !== 'erase') { S.game.rotate(x, y); } else { TrainSound.play(rule === 'blocked' ? 'nope' : 'tap'); }
@@ -244,6 +254,7 @@
   function tapCell(x, y, tMs) {
     var g = S.game, p = g.get(x, y), isStation = !!p && p.t === 'station', rule = S.mis ? TrainMissions.cellRule(S.mis.m, x, y) : null;
     if (rule === 'blocked') { tapLocked(x, y, rule); return; }
+    if (S.tool === 'piece' && p && p.t === S.piece && (!rule || rule === 'turn') && S.game.switchAt(x, y) && tapSpin(x, y)) { return; }
     if (S.tool !== 'erase' && tapSwitch(x, y, tMs)) { return; }
     if (isStation && S.tool !== 'erase') {
       TrainSound.play('bell'); TrainReact.react('station', 'tap', { x: x + 0.5, y: y + 0.5 }, tMs, 'st' + x + ',' + y);

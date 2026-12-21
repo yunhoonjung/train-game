@@ -651,7 +651,7 @@
     game.place = function (x, y, type, rot) { return placeAs('place', x, y, type, rot); };
     game.rotate = function (x, y) {
       var p = get(x, y);
-      if (!p) { return false; }
+      if (!p || (swDef(p) && occupied(x, y))) { return false; }   // 차량이 걸친 분기는 돌리지 않는다
       return placeAs('turn', x, y, p.t, p.r + 1);
     };
     /* 조각 카드로 칸을 톡(SPEC 2-4). 같은 조각이면 돌리고, 다르면 바꾸고, 비면 놓는다.
