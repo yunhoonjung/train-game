@@ -31,9 +31,9 @@ var TrainHud = (function () {
   var BUDGET_FLASH_MAX_REMAIN = 5;
   var FLASH_ADD = 0.08, FLASH_MAX = 1.35, FLASH_UP_MS = 150, FLASH_DOWN_MS = 250, FLASH_TOTAL_MS = 400;
   var BUDGET_SHORT_MS = 300, BUDGET_SHORT_GAP_MS = 600, BUDGET_FULL_MS = 250, HINT_MS = 3400;
-  var DEFAULT_PIECES = ['straight', 'curve', 'cross', 'station', 'tunnel', 'mu'];
+  var DEFAULT_PIECES = ['smart', 'straight', 'curve', 'cross', 'station', 'tunnel', 'mu'];
   var DEFAULT_TRAINS = ['steam', 'diesel', 'fast'];
-  var RAIL_GROUP = { straight: 1, curve: 1 };
+  var RAIL_GROUP = { smart: 1, straight: 1, curve: 1 };
   var SPECIAL_GROUP = { cross: 1, mu: 1, tunnel: 1 };
   var DECO_GROUP = { station: 1 };
   var PROFILE_META = {
@@ -70,6 +70,7 @@ var TrainHud = (function () {
     draw: '<path d="M5 36C14 36 14 16 24 16S34 36 43 36" fill="none" stroke="#6d4c2f" stroke-width="10" stroke-linecap="round"/><path d="M5 36C14 36 14 16 24 16S34 36 43 36" fill="none" stroke="#cfd8dc" stroke-width="3" stroke-linecap="round"/><path d="M33 4l10 10-14 14-11 2 2-11z" fill="#ffd740" stroke="#455a64" stroke-width="2.5" stroke-linejoin="round"/><path d="M33 8l5 5" stroke="#fff6c4" stroke-width="2.5"/>',
     erase: '<path d="M8 32L26 11l14 12-14 17H14z" fill="#ad1457"/><path d="M7 30L25 9l14 12-14 17H13z" fill="#f48fb1" stroke="#ad1457" stroke-width="2.5" stroke-linejoin="round"/><path d="M18 16l15 13" stroke="#ad1457" stroke-width="2.5"/><rect x="11" y="41" width="28" height="4" rx="2" fill="#90a4ae"/>',
     undo: '<path d="M16 8L7 17l9 9" fill="none" stroke="#0d47a1" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 17h20a10 10 0 010 20h-8" fill="none" stroke="#0d47a1" stroke-width="7" stroke-linecap="round"/><path d="M16 8L7 17l9 9" fill="none" stroke="#42a5f5" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 17h20a10 10 0 010 20h-8" fill="none" stroke="#42a5f5" stroke-width="4" stroke-linecap="round"/>',
+    redo: '<path d="M32 8l9 9-9 9" fill="none" stroke="#0d47a1" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><path d="M40 17H20a10 10 0 000 20h8" fill="none" stroke="#0d47a1" stroke-width="7" stroke-linecap="round"/><path d="M32 8l9 9-9 9" fill="none" stroke="#42a5f5" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M40 17H20a10 10 0 000 20h8" fill="none" stroke="#42a5f5" stroke-width="4" stroke-linecap="round"/>',
     dir: '<path d="M4 24h32M28 12l14 12-14 12z" fill="#e65100" stroke="#e65100" stroke-width="3" stroke-linejoin="round"/><path d="M4 22h30M27 13l12 11" fill="none" stroke="#ffcc80" stroke-width="2.5" stroke-linecap="round"/>',
     go: '<circle cx="25" cy="26" r="21" fill="#1b5e20"/><circle cx="24" cy="24" r="21" fill="#43a047"/><path d="M5 20A20 20 0 0129 4" fill="none" stroke="#a5d6a7" stroke-width="3" stroke-linecap="round"/><path d="M19 12l17 12-17 12z" fill="#fff"/>',
     stop: '<circle cx="25" cy="26" r="21" fill="#7f0000"/><circle cx="24" cy="24" r="21" fill="#e53935"/><path d="M5 20A20 20 0 0129 4" fill="none" stroke="#ff8a80" stroke-width="3" stroke-linecap="round"/><rect x="14" y="14" width="20" height="20" rx="3" fill="#fff"/>',
@@ -80,6 +81,7 @@ var TrainHud = (function () {
     steam: '<rect x="4" y="21" width="36" height="14" rx="3" fill="#212121"/><rect x="3" y="20" width="26" height="14" rx="3" fill="#455a64"/><rect x="29" y="12" width="12" height="22" rx="2" fill="#e53935"/><rect x="31" y="15" width="7" height="7" fill="#bbdefb"/><rect x="7" y="11" width="7" height="10" fill="#37474f"/><path d="M4 11h13l-2-3H6z" fill="#37474f"/><circle cx="12" cy="37" r="5.5" fill="#b71c1c" stroke="#212121" stroke-width="2"/><circle cx="31" cy="37" r="5.5" fill="#b71c1c" stroke="#212121" stroke-width="2"/><path d="M5 5c3-3 5 0 3 2" fill="none" stroke="#b0bec5" stroke-width="3" stroke-linecap="round"/>',
     diesel: '<rect x="4" y="17" width="40" height="19" rx="4" fill="#0d47a1"/><rect x="3" y="15" width="40" height="19" rx="4" fill="#1e88e5"/><rect x="7" y="19" width="8" height="8" rx="1" fill="#e3f2fd"/><rect x="18" y="19" width="8" height="8" rx="1" fill="#e3f2fd"/><rect x="29" y="19" width="10" height="10" rx="1" fill="#fff59d"/><rect x="3" y="29" width="40" height="3" fill="#ffca28"/><circle cx="12" cy="37" r="4.5" fill="#37474f"/><circle cx="34" cy="37" r="4.5" fill="#37474f"/>',
     fast: '<path d="M3 34V24C3 16 10 12 22 12h14c6 0 10 10 11 22z" fill="#9e9e9e"/><path d="M2 33V23C2 15 9 11 21 11h14c6 0 10 10 11 22z" fill="#fafafa" stroke="#9e9e9e" stroke-width="2" stroke-linejoin="round"/><path d="M33 13c5 0 8 7 9 14H29V13z" fill="#455a64"/><rect x="2" y="27" width="44" height="4" fill="#e53935"/><circle cx="13" cy="36" r="4" fill="#37474f"/><circle cx="35" cy="36" r="4" fill="#37474f"/>',
+    smart: tile(trk('M3 31H21A14 14 0 0 0 35 17V3') + '<path d="M14 7l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#ffd54f" stroke="#b8741a" stroke-width="1.5" stroke-linejoin="round"/>'),
     straight: tile(trk(ST)),
     curve: tile(trk('M3 24A21 21 0 0 1 24 45')),
     cross: tile(trk(ST) + trk('M24 3V45')),
@@ -100,16 +102,16 @@ var TrainHud = (function () {
   var buildDock = null, buildRow1 = null, buildRow2 = null, driveDock = null, driveRow1 = null, driveRow2 = null;
   var workPop = null, camPop = null, railPop = null, specialPop = null, decoPop = null, trainSep = null;
   var st = {
-    tool: config.drawMode ? 'draw' : 'piece', piece: 'straight', train: 'steam',
-    running: false, canUndo: false, canRedo: false, canErase: true,
+    tool: config.drawMode ? 'draw' : 'piece', piece: 'smart', train: 'steam',
+    running: false, canUndo: false, canRedo: false, canErase: true, railWarn: false,
     dir: 1, speed: 'slow', sound: 3, hand: false, following: false, warn: false,
     mission: false, missionId: 0, missionAge: 0, busy: false
   };
-  var lastRailPiece = 'straight', lastSpecialPiece = 'cross', lastDecoPiece = 'station';
+  var lastRailPiece = 'smart', lastSpecialPiece = 'cross', lastDecoPiece = 'station';
   var pieceNames = DEFAULT_PIECES.slice(), trainNames = DEFAULT_TRAINS.slice();
   var railCards = [], specialCards = [], decoCards = [], trainCards = [];
   var btns = {}, pops = {}, cells = {}, hintEl = null;
-  var openKey = '';
+  var openKey = '', modeIcoKey = '', modeTxtVal = '';
   var lastTapMs = 0;
 
   function nowMs() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
@@ -143,6 +145,11 @@ var TrainHud = (function () {
   function setIcon(b, key) { if (b && b.icon && b.iconKey !== key) { b.iconKey = key; b.icon.innerHTML = svg(key); } }
   function addPopDot(b) { b.dot = mk('span', 'hud-pop-dot', b.el); }
 
+  function inSlop(el, x, y) {
+    var r = el.getBoundingClientRect();
+    return x >= r.left - SLOP_PX && x <= r.right + SLOP_PX && y >= r.top - SLOP_PX && y <= r.bottom + SLOP_PX;
+  }
+
   function bindPress(b, action, downFn, upFn) {
     var downs = {}, e0 = b.el;
     e0.addEventListener('pointerdown', function (e) {
@@ -150,26 +157,36 @@ var TrainHud = (function () {
       if (e.pointerType === 'mouse' && e.button !== 0) { return; }
       e.preventDefault();
       e.stopPropagation();
+      if (e0.setPointerCapture && e.pointerId !== undefined) {
+        try { e0.setPointerCapture(e.pointerId); } catch (err) {}
+      }
       for (k in downs) { if (t - downs[k] > PRESS_MAX_MS * 4) { delete downs[k]; } }
       downs[e.pointerId] = t; lastTapMs = t;
       setCls(b, 'hud-down', true);
       if (downFn) { downFn(); }
     });
     function up(e, cancel) {
-      var t0 = downs[e.pointerId], t = nowMs(), r;
+      var t0 = downs[e.pointerId], t = nowMs();
       if (t0 === undefined) { return; }
       delete downs[e.pointerId];
+      if (e0.releasePointerCapture && e0.hasPointerCapture && e.pointerId !== undefined) {
+        try { if (e0.hasPointerCapture(e.pointerId)) { e0.releasePointerCapture(e.pointerId); } } catch (err) {}
+      }
       setCls(b, 'hud-down', false);
       lastTapMs = t;
       var skipTap = upFn ? upFn(cancel, t - t0) : false;
       if (cancel || skipTap || t - t0 > PRESS_MAX_MS) { return; }
-      r = e0.getBoundingClientRect();
-      if (e.clientX < r.left - SLOP_PX || e.clientX > r.right + SLOP_PX || e.clientY < r.top - SLOP_PX || e.clientY > r.bottom + SLOP_PX) { return; }
+      if (!inSlop(e0, e.clientX, e.clientY)) { return; }
       e.preventDefault();
       action();
     }
+    e0.addEventListener('pointermove', function (e) {
+      if (downs[e.pointerId] === undefined) { return; }
+      if (!inSlop(e0, e.clientX, e.clientY)) { up(e, true); }
+    });
     e0.addEventListener('pointerup', function (e) { up(e, false); });
     e0.addEventListener('pointercancel', function (e) { up(e, true); });
+    e0.addEventListener('lostpointercapture', function (e) { up(e, true); });
     e0.addEventListener('click', function () { if (nowMs() - lastTapMs > 800) { action(); } });
   }
 
@@ -321,9 +338,24 @@ var TrainHud = (function () {
     openKey = ''; syncPops(); syncView();
     emit('piece', name);
   }
+  function hasCard(list, name) {
+    var i;
+    for (i = 0; i < list.length; i++) { if (list[i].arg === name) { return true; } }
+    return false;
+  }
   function refreshPieces() {
-    var i, name, b;
+    var i, name, b, hasRail = false, hasSmart = false;
     clearList(railCards); clearList(specialCards); clearList(decoCards);
+    for (i = 0; i < pieceNames.length; i++) {
+      name = pieceNames[i];
+      if (name === 'smart') { hasSmart = true; }
+      if (name === 'straight' || name === 'curve') { hasRail = true; }
+    }
+    if (hasRail && !hasSmart) {
+      b = makeBtn('piece', 'smart', 'smart', railPop);
+      bindPress(b, function () { pickPiece('smart'); });
+      railCards.push(b);
+    }
     for (i = 0; i < pieceNames.length; i++) {
       name = pieceNames[i];
       if (RAIL_GROUP[name]) {
@@ -340,9 +372,9 @@ var TrainHud = (function () {
         decoCards.push(b);
       }
     }
-    if (!RAIL_GROUP[lastRailPiece] && railCards.length) { lastRailPiece = railCards[0].arg; }
-    if (!SPECIAL_GROUP[lastSpecialPiece] && specialCards.length) { lastSpecialPiece = specialCards[0].arg; }
-    if (!DECO_GROUP[lastDecoPiece] && decoCards.length) { lastDecoPiece = decoCards[0].arg; }
+    if (!RAIL_GROUP[lastRailPiece] || !hasCard(railCards, lastRailPiece)) { lastRailPiece = railCards.length ? railCards[0].arg : 'smart'; }
+    if (!SPECIAL_GROUP[lastSpecialPiece] || !hasCard(specialCards, lastSpecialPiece)) { lastSpecialPiece = specialCards.length ? specialCards[0].arg : 'cross'; }
+    if (!DECO_GROUP[lastDecoPiece] || !hasCard(decoCards, lastDecoPiece)) { lastDecoPiece = decoCards.length ? decoCards[0].arg : 'station'; }
   }
   function refreshTrains() {
     var i, name, b;
@@ -392,14 +424,11 @@ var TrainHud = (function () {
       setCls(c, 'hud-on', c.arg === st.train);
     }
     setCls(btns.modeChip, 'hud-mode-mission', isMis);
-    if (isMis) {
-      btns.modeIco.innerHTML = svg('school');
-      var num = st.missionId > 100 ? (st.missionId - 100) : st.missionId;
-      btns.modeTxt.textContent = (st.missionAge || 6) + '-' + (num || 1);
-    } else {
-      btns.modeIco.innerHTML = svg('free');
-      btns.modeTxt.textContent = '자유';
-    }
+    var nextIco = isMis ? 'school' : 'free';
+    var num = st.missionId > 100 ? (st.missionId - 100) : st.missionId;
+    var nextTxt = isMis ? ((st.missionAge || 6) + '-' + (num || 1)) : '자유';
+    if (modeIcoKey !== nextIco) { modeIcoKey = nextIco; btns.modeIco.innerHTML = svg(nextIco); }
+    if (modeTxtVal !== nextTxt) { modeTxtVal = nextTxt; btns.modeTxt.textContent = nextTxt; }
 
     // 상단 우: 카메라 / BGM / 효과음
     setCls(btns.camBtn, 'hud-on', openKey === 'cam' || st.hand);
@@ -408,6 +437,7 @@ var TrainHud = (function () {
     setCls(btns.hand, 'hud-on', !!st.hand);
     setCls(btns.bgm, 'hud-off', (st.sound & 2) === 0);
     setCls(btns.sound, 'hud-off', (st.sound & 1) === 0);
+    setCls(cells.rail, 'hud-rail-warn', !!st.railWarn);
 
     // 만들기 도크
     setCls(btns.draw, 'hud-gone', !config.drawMode);
@@ -426,6 +456,7 @@ var TrainHud = (function () {
     for (i = 0; i < decoCards.length; i++) { setCls(decoCards[i], 'hud-on', st.piece === decoCards[i].arg && st.tool === 'piece'); }
 
     setCls(btns.undo, 'hud-dim', !st.canUndo);
+    setCls(btns.redo, 'hud-dim', !st.canRedo);
 
     // 운전대 도크
     setCls(btns.dir, 'hud-flip', st.dir < 0);
@@ -592,9 +623,13 @@ var TrainHud = (function () {
 
     btns.draw = makeBtn('draw', 'draw', '', buildRow1);
     bindPress(btns.draw, function () { st.tool = 'draw'; st.hand = false; collapse(); syncView(); emit('draw'); });
-    btns.railBtn = makeBtn('railGroup', 'straight', '', buildRow1);
+    btns.railBtn = makeBtn('railGroup', 'smart', '', buildRow1);
     btns.railBtn.popKey = 'rail'; addPopDot(btns.railBtn);
-    bindPress(btns.railBtn, function () { openGroupPop('rail', railCards); });
+    bindPress(btns.railBtn, function () {
+      var railActive = st.tool === 'piece' && !st.hand && !!RAIL_GROUP[st.piece];
+      if (!railActive && hasCard(railCards, 'smart')) { pickPiece('smart'); return; }
+      openGroupPop('rail', railCards);
+    });
     btns.specialBtn = makeBtn('specialGroup', 'cross', '', buildRow1);
     btns.specialBtn.popKey = 'special'; addPopDot(btns.specialBtn);
     bindPress(btns.specialBtn, function () { openGroupPop('special', specialCards); });
@@ -606,6 +641,8 @@ var TrainHud = (function () {
 
     btns.undo = makeBtn('undo', 'undo', '', buildRow2);
     bindPress(btns.undo, function () { collapse(); emit('undo'); });
+    btns.redo = makeBtn('redo', 'redo', '', buildRow2);
+    bindPress(btns.redo, function () { collapse(); emit('redo'); });
     btns.go = makeBtn('go', 'go', '', buildRow2, 'hud-go hud-flex1');
     bindPress(btns.go, function () { collapse(); emit('go'); });
 

@@ -18,7 +18,7 @@
   if (typeof module === 'object' && module.exports) { module.exports = factory(); }
   else { root.TrainStore = factory(); }
 }(typeof self !== 'undefined' ? self : this, function () {
-  var VERSION = 1;                 // 작품 형식 번호. 뜻이 바뀔 때만 올리고 UPGRADE에 변환을 더한다
+  var VERSION = 2;                 // 작품 형식 번호. 뜻이 바뀔 때만 올리고 UPGRADE에 변환을 더한다
   var SLOTS = 10;                  // 작품 칸 수
   var PREFIX = 'tg.';
   var MAX_SIDE = 256;              // 판 한 변의 한도(칸)
@@ -31,8 +31,26 @@
   var RETRY_MS = 10000;            // 저장 실패 후 재시도
   var SOUND_ALL = 3;               // 소리 비트: 1 효과음, 2 배경 멜로디
 
-  // 이전 형식 -> 다음 형식 변환. UPGRADE[v](work)가 v 형식을 v+1로 바꿔 돌려준다. v1은 첫 형식이라 비어 있다
-  var UPGRADE = {};
+  // 이전 형식 -> 다음 형식 변환. UPGRADE[v](work)가 v 형식을 v+1로 바꿔 돌려준다
+  var UPGRADE = {
+    // v1 -> v2: 역(st[i])과 기차(tr[i]) 구조를 검증하고 stCoords 기반 매칭 메타를 보존해 승격한다
+    1: function (work) {
+      var out = copyJson(work);
+      var stList = Array.isArray(out.st) ? out.st : [];
+      var trList = Array.isArray(out.tr) ? out.tr : [];
+      var stCoords = [], i, s;
+      for (i = 0; i < stList.length; i++) {
+        s = stList[i];
+        if (isObj(s) && isInt(s.x) && isInt(s.y)) { stCoords.push([s.x, s.y]); }
+      }
+      out.st = stList;
+      out.tr = trList;
+      out.stCoords = stCoords;
+      out.byPos = 1;
+      out.v = 2;
+      return out;
+    }
+  };
 
   function isInt(x) { return typeof x === 'number' && isFinite(x) && Math.floor(x) === x; }
   function isNum(x) { return typeof x === 'number' && isFinite(x); }
@@ -41,13 +59,23 @@
 
   /* ---------- 형식: pack / inspect / unpack ---------- */
 
-  // parts를 저장용 작품 객체로 합친다. 손님 자료(riders)는 역과 기차 안으로 들어간다
+  // parts를 저장용 작품 객체로 합친다. 손님 자료(riders)는 byPos가 있으면 좌표로, 없으면 인덱스로 역 안에 들어간다
   function pack(parts) {
     var lg = parts.logic || {}, rd = parts.riders || {}, ex = parts.extra || {};
+    var hasByPos = isObj(rd.byPos);
     var st = (lg.st || []).map(function (s, i) {
       var o = copyJson(s);
-      o.c = rd.c && isInt(rd.c[i]) ? rd.c[i] : 0;
-      o.q = rd.q && rd.q[i] ? copyJson(rd.q[i]) : [];
+      var entry = hasByPos && isInt(s.x) && isInt(s.y) ? rd.byPos[s.x + ',' + s.y] : null;
+      if (isObj(entry)) {
+        o.c = isInt(entry.c) && entry.c >= 0 ? entry.c : 0;
+        o.q = Array.isArray(entry.q) ? copyJson(entry.q) : [];
+      } else if (hasByPos) {
+        o.c = 0;
+        o.q = [];
+      } else {
+        o.c = rd.c && isInt(rd.c[i]) ? rd.c[i] : 0;
+        o.q = rd.q && rd.q[i] ? copyJson(rd.q[i]) : [];
+      }
       return o;
     });
     var tr = (lg.tr || []).map(function (t, i) {
@@ -58,6 +86,10 @@
     var work = { v: VERSION, shape: ex.shape || 'square', w: ex.w || lg.w, h: ex.h || lg.h, t: ex.t || 0,
       p: (lg.p || []).slice(), fx: (lg.fx || []).slice(), st: st, sw: copyJson(lg.sw || []), tr: tr,
       cam: parts.cam ? parts.cam.slice() : null, deco: copyJson(ex.deco || []), gap: copyJson(ex.gap || []) };
+    if (hasByPos) {
+      work.stCoords = st.filter(function (s) { return isInt(s.x) && isInt(s.y); }).map(function (s) { return [s.x, s.y]; });
+      work.byPos = 1;
+    }
     if (parts.fun !== undefined && parts.fun !== null) { work.fun = copyJson(parts.fun); }
     return work;
   }
@@ -88,16 +120,20 @@
   function stationOk(s, w, h) { return isObj(s) && inBoard(s.x, s.y, w, h) && isInt(s.i) && s.i >= 0 && s.i < 12; }
   function trainOk(t, w, h) { return isObj(t) && typeof t.k === 'string' && isNum(t.x) && isNum(t.y) && t.x >= 0 && t.y >= 0 && t.x <= w && t.y <= h; }
 
-  // 역 배열을 걸러 logic용 st와 riders용 q, c로 나눈다
+  // 역 배열을 걸러 logic용 st와 riders용 q, c, byPos로 나눈다
   function splitStations(arr, w, h, counter) {
-    var st = [], q = [], c = [];
+    var st = [], q = [], c = [], byPos = {};
     (Array.isArray(arr) ? arr : []).forEach(function (s) {
+      var ql, cv;
       if (!stationOk(s, w, h)) { counter.n++; return; }
+      ql = Array.isArray(s.q) ? s.q.filter(isObj) : [];
+      cv = isInt(s.c) && s.c >= 0 ? s.c : 0;
       st.push({ x: s.x, y: s.y, i: s.i, n: typeof s.n === 'string' ? s.n : '' });
-      q.push(Array.isArray(s.q) ? s.q.filter(isObj) : []);
-      c.push(isInt(s.c) && s.c >= 0 ? s.c : 0);
+      q.push(ql);
+      c.push(cv);
+      byPos[s.x + ',' + s.y] = { q: copyJson(ql), c: cv };
     });
-    return { st: st, q: q, c: c };
+    return { st: st, q: q, c: c, byPos: byPos };
   }
 
   function splitTrains(arr, w, h, counter) {
@@ -132,9 +168,15 @@
         !Array.isArray(work.p) || work.p.length % 4 !== 0) { return { state: 'broken' }; }
     hex = work.shape === 'hex';
     s = splitStations(work.st, w, h, n); t = splitTrains(work.tr, w, h, n);
+    var ridersOut = { q: s.q, on: t.on, c: s.c };
+    if (work.byPos === 1) {
+      ridersOut.byPos = s.byPos;
+    } else if (isObj(work.byPos)) {
+      ridersOut.byPos = copyJson(work.byPos);
+    }
     parts = {
       logic: { p: cleanPieces(work.p, w, h, hex, n), fx: cleanFx(work.fx, w, h), st: s.st, sw: cleanSwitches(work.sw, w, h, n), tr: t.tr },
-      riders: { q: s.q, on: t.on, c: s.c },
+      riders: ridersOut,
       cam: Array.isArray(work.cam) && work.cam.length >= 3 && work.cam.slice(0, 3).every(isNum) ? work.cam.slice(0, 3) : null,
       fun: isObj(work.fun) ? work.fun : null,
       extra: { shape: work.shape, w: w, h: h, t: isNum(work.t) ? work.t : 0,

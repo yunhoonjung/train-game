@@ -15,9 +15,10 @@
      riders.floating()     역이 지워져 떠오르는 사람 [{id, kind, look, x, y, age 초}] (1.5초 뒤 사라짐)
      riders.onboard(i)     기차 i의 탄 사람 [{id, kind, look, to}] (손님 먼저, 짐 나중)
      riders.arrivals(x, y) 그 역에 내린 수(도착 수)
-     riders.dump()         → {q, on, c} 저장용. q[역], c[역]은 game.stations() 순서, on[기차]는 기차 순서
+     riders.dump()         → {q, on, c, byPos} 저장용. q[역], c[역]은 game.stations() 순서, on 길이는 기차 수로 clamp
+                             byPos: {"x,y": {q:[...], c:n}} 좌표 기반 역별 대기/도착 맵
                              q/on 항목 {k 'p'|'c', l 그림 번호, to [x, y] 또는 null, s 정차 수}
-     riders.load(obj)      dump 결과(또는 boards의 st.q 모양). 이상한 항목은 건너뜀 → 버린 수, obj가 이상하면 -1(상태 그대로)
+     riders.load(obj)      dump 결과(또는 boards의 st.q 모양). byPos가 있으면 좌표 우선 매칭, 없으면 v1 인덱스 폴백 → 버린 수, obj가 이상하면 -1(상태 그대로)
    이벤트(반환): spawn {id,x,y,kind}, wave {id,x,y}, cheer {id,x,y}, float {id,x,y}, board/alight {id,train,x,y,kind,look}
    상태: 역별 기다리는 사람, 기차별 탄 사람, 역별 도착 수, 난수 */
 (function (root, factory) {
@@ -333,12 +334,19 @@
 
     function dumpRider(r) { return { k: r.kind, l: r.look, to: r.to ? r.to.split(',').map(Number) : null, s: r.stops }; }
     riders.dump = function () {
-      var sts = game.stations(), n = trainCount(), on = [], i;
-      for (i = 0; i < Math.max(n, onboard.length); i++) { on.push((onboard[i] || []).map(dumpRider)); }
+      var sts = game.stations(), n = trainCount(), on = [], byPos = {}, i, k, qList, cVal;
+      for (i = 0; i < n; i++) { on.push((onboard[i] || []).map(dumpRider)); }
       return {
-        q: sts.map(function (s) { return (waitingBy[keyOf(s.x, s.y)] || []).map(dumpRider); }),
+        q: sts.map(function (s) {
+          k = keyOf(s.x, s.y);
+          qList = (waitingBy[k] || []).map(dumpRider);
+          cVal = arrivals[k] || 0;
+          byPos[k] = { q: qList, c: cVal };
+          return qList;
+        }),
         on: on,
-        c: sts.map(function (s) { return arrivals[keyOf(s.x, s.y)] || 0; })
+        c: sts.map(function (s) { return arrivals[keyOf(s.x, s.y)] || 0; }),
+        byPos: byPos
       };
     };
 
@@ -359,18 +367,39 @@
       });
     }
     riders.load = function (obj) {
-      var sts, counts = { n: 0 }, w = {}, ar = {}, on = [], q, c, i, key;
+      var sts, stMap = {}, counts = { n: 0 }, w = {}, ar = {}, on = [], q, c, i, key, entry;
       if (!obj || typeof obj !== 'object') { return -1; }
       sts = game.stations();
-      q = isArray(obj.q) ? obj.q : []; c = isArray(obj.c) ? obj.c : [];
-      for (i = 0; i < q.length; i++) {
-        if (!sts[i]) { counts.n += isArray(q[i]) ? q[i].length : 1; continue; }
-        key = keyOf(sts[i].x, sts[i].y); w[key] = [];
-        loadGroup(q[i], function (r) { return ofKind(w[key], r.kind).length < KINDS[r.kind].perStation; }, counts,
-          function (r) { w[key].push(r); });
-      }
-      for (i = 0; i < c.length; i++) {
-        if (sts[i] && isInt(c[i]) && c[i] >= 0) { ar[keyOf(sts[i].x, sts[i].y)] = c[i]; } else { counts.n++; }
+      for (i = 0; i < sts.length; i++) { stMap[keyOf(sts[i].x, sts[i].y)] = sts[i]; }
+      if (obj.byPos && typeof obj.byPos === 'object' && !isArray(obj.byPos)) {
+        for (key in obj.byPos) {
+          if (!obj.byPos.hasOwnProperty(key)) { continue; }
+          entry = obj.byPos[key];
+          if (!stMap[key]) {
+            if (entry && isArray(entry.q)) { counts.n += entry.q.length; }
+            else if (entry !== null && entry !== undefined) { counts.n++; }
+            continue;
+          }
+          if (!entry || typeof entry !== 'object') { counts.n++; continue; }
+          w[key] = [];
+          loadGroup(entry.q, function (r) { return ofKind(w[key], r.kind).length < KINDS[r.kind].perStation; }, counts,
+            function (r) { w[key].push(r); });
+          if (entry.c !== undefined) {
+            if (isInt(entry.c) && entry.c >= 0) { ar[key] = entry.c; } else { counts.n++; }
+          }
+        }
+      } else {
+        // byPos가 없는 v1 저장본은 기존 인덱스 폴백으로 복원한다
+        q = isArray(obj.q) ? obj.q : []; c = isArray(obj.c) ? obj.c : [];
+        for (i = 0; i < q.length; i++) {
+          if (!sts[i]) { counts.n += isArray(q[i]) ? q[i].length : 1; continue; }
+          key = keyOf(sts[i].x, sts[i].y); w[key] = [];
+          loadGroup(q[i], function (r) { return ofKind(w[key], r.kind).length < KINDS[r.kind].perStation; }, counts,
+            function (r) { w[key].push(r); });
+        }
+        for (i = 0; i < c.length; i++) {
+          if (sts[i] && isInt(c[i]) && c[i] >= 0) { ar[keyOf(sts[i].x, sts[i].y)] = c[i]; } else { counts.n++; }
+        }
       }
       q = isArray(obj.on) ? obj.on : [];
       for (i = 0; i < q.length; i++) {

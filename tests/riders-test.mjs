@@ -81,7 +81,7 @@ test('시작: 손님 1명과 짐 1개, 목적지는 다른 역', () => {
   assert.equal(all.filter(x => x.k === 'c').length, 1);
   all.forEach(x => assert.ok(x.to && s.g.stations().some(st => st.x === x.to[0] && st.y === x.to[1])));
   const e = { r: R.create(L.createGame({ w: 8, h: 8 }), { seed: 1 }) }; e.r.update(0.01);
-  assert.deepEqual(e.r.dump(), { q: [], on: [], c: [] });
+  assert.deepEqual(e.r.dump(), { q: [], on: [], c: [], byPos: {} });
 });
 
 test('짐 3단계: 기다림, 탐(객차 뒤쪽 짐), 목적지에서 내림', () => {
@@ -201,17 +201,21 @@ test('기차 여러 대: 각 기차의 탄 목록이 따로, 같은 손님이 �
     for (let i = 0; i < Math.max(two, 1); i++) { r.onboard(i).forEach(x => { assert.ok(!ids[x.id]); ids[x.id] = 1; }); }
     g.stations().forEach(st => r.waiting(st.x, st.y).forEach(x => { assert.ok(!ids[x.id], 'dup'); ids[x.id] = 1; }));
   });
-  // 가짜 두 번째 기차: 이벤트로 직접 시험(기차 번호 1)
-  const r2 = R.create(g, { seed: 2 });
+  // 가짜 두 번째 기차: 기차 2대를 가진 판에서 이벤트로 직접 시험(기차 번호 1)
+  const g2 = L.createGame({ w: b.w, h: b.h, speed: 1.5 });
+  g2.load(b);
+  g2.startTrain(b.tr[0].x, b.tr[0].y, b.tr[0].from);
+  g2.trains.push({});
+  const r2 = R.create(g2, { seed: 2 });
   r2.update(0.01);
-  const st = g.stations().find(x => r2.waiting(x.x, x.y).length);
+  const st = g2.stations().find(x => r2.waiting(x.x, x.y).length);
   const e1 = r2.handle([{ type: 'arrive', train: 0, x: st.x, y: st.y }]);
   const e2 = r2.handle([{ type: 'arrive', train: 1, x: st.x, y: st.y }]);
   assert.ok(e1.some(e => e.type === 'board'));
   assert.ok(!e2.some(e => e.type === 'board' && e.id === e1.find(x => x.type === 'board').id));
   const d = r2.dump();
   assert.ok(d.on.length >= 2);
-  const r3 = R.create(g, { seed: 2 });
+  const r3 = R.create(g2, { seed: 2 });
   assert.equal(r3.load(JSON.parse(JSON.stringify(d))) >= 0, true);
 });
 

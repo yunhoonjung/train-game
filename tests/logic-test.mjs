@@ -227,9 +227,9 @@ test('무작위 조작 20000번: 오류 없음, 기차는 늘 선로 위, 결과
   for (const seed of [1, 2, 3]) assert.equal(play(seed), play(seed));
 });
 test('브라우저 방식으로도 불러온다, 최신 전용 문법 없음', () => {
-  // index.html 순서대로 grid.js를 먼저 같은 context에서 돌린다
+  // index.html 순서대로 grid.js -> board.js -> history.js -> sim.js -> logic.js를 같은 context에서 돌린다
   const ctx = {};
-  for (const f of ['grid.js', 'logic.js']) {
+  for (const f of ['grid.js', 'board.js', 'history.js', 'sim.js', 'logic.js']) {
     const src = fs.readFileSync(new URL('../js/' + f, import.meta.url), 'utf8');
     vm.runInNewContext(src, ctx);
     const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
@@ -237,6 +237,9 @@ test('브라우저 방식으로도 불러온다, 최신 전용 문법 없음', (
   }
   const g = ctx.TrainLogic.createGame({ w: 5, h: 5 }); assert.equal(g.place(1, 1, 'straight'), true);
   assert.equal(typeof ctx.TrainGrid.create, 'function');
+  assert.equal(typeof ctx.TrainBoard.create, 'function');
+  assert.equal(typeof ctx.TrainHistory.create, 'function');
+  assert.equal(typeof ctx.TrainSim.create, 'function');
 });
 
 // ---- 묶음 A: 판 저장소, 변경 기록, 이벤트, 주행 규칙, 저장 ----

@@ -8,7 +8,7 @@
   var v = TrainView.create({ layout: 'big' });         // 'big' | 'small'(SPEC 3-1). 판 크기(칸) boardCells 기본 128
   v.setViewport(wPx, hPx, {top: px, bottom: px});       // 화면 크기가 바뀔 때
   v.setCellSource(fn)      // fn() -> [x0,y0,x1,y1,...] 선로가 있는 칸 목록(평평한 숫자 배열). 마지막 타일 규칙용
-  v.toScreen(cx, cy) -> {x,y}(px, 재사용 객체)    v.toCell(sx, sy) -> {x,y}(칸, 재사용 객체)
+  v.toScreen(cx, cy) -> {x,y}(px, 재사용 객체)    v.toCell(sx, sy, out?) -> {x,y}(칸, 기본 새 객체 / out 지정 시 재사용)
   손으로: v.touchStart() -> v.pan(dxPx,dyPx) / v.zoomAt(sxPx,syPx,factor) ... -> v.touchEnd(vxPx/s, vyPx/s)
   v.goTo(cx,cy,ms[,z])  v.goToTrain(cx,cy)  v.goToStation(cx,cy)  v.fit(x0,y0,x1,y1)  v.toggleFit(x0,y0,x1,y1)
   v.setFollowing(bool)  v.isFollowing()  v.follow(pose{x,y,hx,hy}|null) -> 움직였으면 true
@@ -109,11 +109,12 @@
       outPt.y = workCenterY() + (cy - camY) * zoom;
       return outPt;
     };
-    /** 화면 px -> 칸 좌표(소수). 반환 객체는 다음 호출 때 덮어쓴다. */
-    api.toCell = function (sx, sy) {
-      outPt.x = camX + (sx - workCenterX()) / zoom;
-      outPt.y = camY + (sy - workCenterY()) / zoom;
-      return outPt;
+    /** 화면 px -> 칸 좌표(소수). 기본은 새 객체 반환(out을 주면 거기에 쓴다). */
+    api.toCell = function (sx, sy, out) {
+      var pt = out || { x: 0, y: 0 };
+      pt.x = camX + (sx - workCenterX()) / zoom;
+      pt.y = camY + (sy - workCenterY()) / zoom;
+      return pt;
     };
     /** 화면 전체에 보이는 칸 사각형. */
     api.visible = function () {
@@ -155,7 +156,7 @@
     api.zoomAt = function (sxPx, syPx, factor) {
       followOn = false;
       zoomedByHand = true;
-      var cell = api.toCell(sxPx, syPx), ax = cell.x, ay = cell.y;
+      var cell = api.toCell(sxPx, syPx, outPt), ax = cell.x, ay = cell.y;
       var lo = Math.log(Math.min(zoom, lim.zMin)), hi = Math.log(Math.max(zoom, lim.zMax));
       // 전체 보기처럼 이미 한도 밖이면 그쪽은 막지 않고, 한도 안으로 들어올 때만 한도를 적용
       var lz = resist(Math.log(zoom), Math.log(factor), lo, hi, EDGE_RESIST, ZOOM_OVERSHOOT_LOG);

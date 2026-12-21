@@ -589,7 +589,7 @@
     canvas.style.width = wPx + 'px'; canvas.style.height = hPx + 'px';
     cache = null; cacheInfo = null;
   }
-  function invalidate() { cacheInfo = null; srcCache = null; }
+  function invalidate() { cacheInfo = null; srcCache = null; endsCache = null; }
   function getSource(game) {
     if (!srcCache || srcCache.game !== game || srcCache.ver !== game.version) {
       srcCache = { game: game, ver: game.version, src: sourceFromGame(game) };
@@ -1015,6 +1015,143 @@
     list = rd.floating(); if (list.length) { drawFloating(c, list, view, z); }
     drawOnboard(c, rd, scene.trains || [], view, z);
   }
+  var RING_OFFSET = 0.78;
+  var RING_MIN_R = 9, RING_MAX_R = 18;
+  var endsCache = null;
+  var previewItems = [], previewSrc = { shape: 'square' }, previewL = { C: 1, ox: 0, oy: 0, cols: 0, rows: 0 };
+
+  function getOpenEnds(game) {
+    if (!game || !game.openEnds) { return []; }
+    if (!endsCache || endsCache.game !== game || endsCache.ver !== game.version) {
+      endsCache = { game: game, ver: game.version, ends: game.openEnds() };
+    }
+    return endsCache.ends;
+  }
+
+  function isSameEnd(a, b) {
+    return !!a && !!b && a.x === b.x && a.y === b.y && a.dir === b.dir;
+  }
+
+  function drawOpenEnds(c, game, view, z, endDrag) {
+    var ends = getOpenEnds(game), i, e, p, px, py, rx, ry, active, r, sc, scR;
+    if (!ends.length) { return; }
+    r = Math.max(RING_MIN_R, Math.min(RING_MAX_R, z * 0.21));
+    for (i = 0; i < ends.length; i++) {
+      e = ends[i];
+      p = view.toScreen(e.ringX, e.ringY); rx = p.x; ry = p.y;
+      if (rx < -z || ry < -z || rx > viewW + z || ry > viewH + z) { continue; }
+      p = view.toScreen(e.px, e.py); px = p.x; py = p.y;
+      active = !!(endDrag && isSameEnd(endDrag.end, e));
+      sc = active ? 1.18 : 1;
+      scR = r * sc;
+
+      // 선로 끝점과 고리를 잇는 작은 연결선
+      c.beginPath(); c.moveTo(px, py); c.lineTo(rx, ry);
+      c.strokeStyle = active ? 'rgba(255, 179, 0, 0.85)' : 'rgba(41, 182, 246, 0.65)';
+      c.lineWidth = Math.max(2, r * 0.26); c.lineCap = 'round'; c.stroke();
+
+      // 바깥 반짝임 후광 (shadowBlur 미사용)
+      circle(c, rx, ry, scR * 1.42, active ? 'rgba(255, 213, 79, 0.36)' : 'rgba(79, 195, 247, 0.24)');
+      circle(c, rx + 1.2, ry + 2, scR, 'rgba(20, 45, 70, 0.26)');
+      circle(c, rx, ry, scR, '#ffffff');
+      circle(c, rx, ry, scR * 0.82, active ? '#ffa000' : '#29b6f6');
+      circle(c, rx, ry, scR * 0.44, active ? '#fff8e1' : '#e1f5fe');
+
+      // 진행 방향 작은 화살표(글자 없이 방향 안내)
+      c.save();
+      c.translate(rx, ry);
+      c.beginPath();
+      c.moveTo(e.ux * scR * 0.26, e.uy * scR * 0.26);
+      c.lineTo(-e.ux * scR * 0.16 - e.uy * scR * 0.22, -e.uy * scR * 0.16 + e.ux * scR * 0.22);
+      c.lineTo(-e.ux * scR * 0.16 + e.uy * scR * 0.22, -e.uy * scR * 0.16 - e.ux * scR * 0.22);
+      c.closePath();
+      c.fillStyle = active ? '#e65100' : '#0277bd';
+      c.fill();
+      c.restore();
+
+      // 상단 왼쪽 하이라이트
+      c.beginPath();
+      c.arc(rx, ry, scR * 0.72, Math.PI * 1.05, Math.PI * 1.65);
+      c.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+      c.lineWidth = Math.max(1.5, scR * 0.14);
+      c.lineCap = 'round';
+      c.stroke();
+    }
+  }
+
+  function drawEndPreview(c, endDrag, view, z, tMs) {
+    var prev, cells, i, cell, item, p0, isShort, sp, sx, sy, pr, pulse, wr;
+    if (!endDrag || !endDrag.end) { return; }
+    prev = endDrag.preview;
+    cells = prev && prev.cells ? prev.cells : null;
+    isShort = !!(prev && prev.short);
+    p0 = view.toScreen(0, 0);
+    previewL.C = z; previewL.ox = p0.x; previewL.oy = p0.y;
+
+    if (cells && cells.length) {
+      previewItems.length = cells.length;
+      for (i = 0; i < cells.length; i++) {
+        cell = cells[i];
+        item = previewItems[i] || (previewItems[i] = { x: 0, y: 0, links: null });
+        item.x = cell.x; item.y = cell.y;
+        item.links = rotLinks(TYPE_LINKS[cell.t] || TYPE_LINKS.straight, cell.r || 0);
+      }
+      c.save();
+      c.globalAlpha = 0.85;
+      strokeLinks(c, previewSrc, previewL, previewItems, 0, z * 0.48,
+        isShort ? 'rgba(255, 112, 67, 0.36)' : 'rgba(79, 195, 247, 0.34)', 0, 0, z * 0.14);
+      for (i = 0; i < 2; i++) {
+        var off = i ? RAIL_OFFSET : -RAIL_OFFSET;
+        strokeLinks(c, previewSrc, previewL, previewItems, off, Math.max(2.2, z * 0.068),
+          isShort ? '#e64a19' : '#0288d1', 0, 0);
+        strokeLinks(c, previewSrc, previewL, previewItems, off, Math.max(1.2, z * 0.03),
+          isShort ? '#ffccbc' : '#e1f5fe', -0.5, -0.5);
+      }
+      c.restore();
+    } else if (typeof endDrag.toX === 'number' && typeof endDrag.toY === 'number') {
+      var ep = view.toScreen(endDrag.end.ringX, endDrag.end.ringY);
+      var tp = view.toScreen(endDrag.toX, endDrag.toY);
+      c.save();
+      c.setLineDash([6, 6]);
+      c.beginPath(); c.moveTo(ep.x, ep.y); c.lineTo(tp.x, tp.y);
+      c.strokeStyle = isShort ? 'rgba(230, 74, 25, 0.6)' : 'rgba(41, 182, 246, 0.6)';
+      c.lineWidth = 3; c.lineCap = 'round'; c.stroke();
+      c.restore();
+    }
+
+    if (prev && prev.snapped) {
+      sp = prev.snapped;
+      if (sp.kind === 'endpoint') {
+        p0 = view.toScreen(sp.x + 0.5 + (sp.nx - sp.x) * RING_OFFSET, sp.y + 0.5 + (sp.ny - sp.y) * RING_OFFSET);
+      } else {
+        p0 = view.toScreen(sp.x + 0.5, sp.y + 0.5);
+      }
+      sx = p0.x; sy = p0.y;
+      pulse = 1 + 0.12 * Math.sin(tMs * 0.012);
+      pr = Math.max(14, z * 0.28) * pulse;
+      c.save();
+      c.beginPath(); c.arc(sx, sy, pr, 0, TAU);
+      c.strokeStyle = '#66bb6a'; c.lineWidth = 4; c.stroke();
+      c.beginPath(); c.arc(sx, sy, pr * 0.72, 0, TAU);
+      c.strokeStyle = '#fff59d'; c.lineWidth = 2.5; c.stroke();
+      c.restore();
+    }
+
+    if (isShort && typeof endDrag.toX === 'number' && typeof endDrag.toY === 'number') {
+      p0 = cells && cells.length
+        ? view.toScreen(cells[cells.length - 1].x + 0.5, cells[cells.length - 1].y + 0.5)
+        : view.toScreen(endDrag.toX, endDrag.toY);
+      wr = Math.max(11, Math.min(16, z * 0.2));
+      circle(c, p0.x + 1, p0.y + 1.5, wr, 'rgba(60, 15, 0, 0.28)');
+      circle(c, p0.x, p0.y, wr, '#ff5722');
+      c.beginPath(); c.arc(p0.x, p0.y, wr, 0, TAU);
+      c.strokeStyle = '#ffffff'; c.lineWidth = 2; c.stroke();
+      c.fillStyle = '#ffffff';
+      c.fillRect(p0.x - wr * 0.13, p0.y - wr * 0.48, wr * 0.26, wr * 0.54);
+      circle(c, p0.x, p0.y + wr * 0.34, wr * 0.14, '#ffffff');
+    }
+  }
+
   function frame(scene, view, tMs) {
     var cam = view.camera(), temp, ci, ratio, p, src, anim;
     if (!ctx) { return false; }
@@ -1026,13 +1163,15 @@
     drawMovers(ctx, src, view, cam[2]);
     anim = drawSwitches(ctx, scene.game, src, view, cam[2], tMs);
     drawNotes(ctx, src, view, cam[2]);
+    if (scene.endDrag) { drawEndPreview(ctx, scene.endDrag, view, cam[2], tMs); }
     drawTrains(ctx, scene, view, cam[2], tMs);
     drawRiders(ctx, scene, view, cam[2], tMs);
     drawTunnels(ctx, src, view, cam[2]);
+    if (scene.showOpenEnds) { drawOpenEnds(ctx, scene.game, view, cam[2], scene.endDrag); }
     drawFx(ctx, scene.fx, view, cam[2]);
     drawBubbles(ctx, scene.bubbles, view, cam[2]);
     xfRef = null;
-    return temp || anim;
+    return temp || anim || !!scene.endDrag;
   }
 
   /* ---------- 공개: 미리보기 ---------- */

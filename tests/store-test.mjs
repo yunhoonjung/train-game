@@ -101,14 +101,14 @@ test('손상: 필수 항목 누락, 일부 조각만 이상, 새 버전', () => 
   f.d['tg.w.0'] = JSON.stringify({ v: 1, shape: 'square', w: 10, h: 10 });          // p 없음
   f.d['tg.w.1'] = JSON.stringify({ v: 1, shape: 'square', w: 4, h: 4, t: 5,
     p: [0, 0, 0, 0, 0, 0, 1, 0, 9, 9, 0, 0, 1, 1, 99, 0, 2, 2, 0, 7, 3, 3, 1, 3], st: 'bad', sw: [[1, 1, 0], 'x'], tr: [{ bad: 1 }] });
-  f.d['tg.w.2'] = JSON.stringify({ v: 2, t: 77 });
+  f.d['tg.w.2'] = JSON.stringify({ v: S.VERSION + 1, t: 77 });
   const s = S.open(f), l = s.list();
   assert.equal(l[0].state, 'broken'); assert.equal(l[1].state, 'ok'); assert.equal(l[2].state, 'newer');
   const pr = S.unpack(s.read(1).work);
   assert.deepEqual(pr.logic.p, [0, 0, 0, 0, 3, 3, 1, 3]);   // 겹침, 판 밖, 모르는 종류, r 범위 밖 제거
   assert.deepEqual(pr.logic.st, []); assert.equal(pr.logic.sw.length, 1); assert.equal(pr.logic.tr.length, 0);
   assert.equal(s.read(2).state, 'newer'); assert.equal(s.write(2, work()), false);
-  assert.equal(S.unpack({ v: 2 }), null); assert.equal(S.unpack(null), null);
+  assert.equal(S.unpack({ v: S.VERSION + 1 }), null); assert.equal(S.unpack(null), null);
 });
 
 test('손상된 메타: 기본값, cur는 가장 최근 칸', () => {
