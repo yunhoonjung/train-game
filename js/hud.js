@@ -93,7 +93,8 @@ var TrainHud = (function () {
     special: tile(trk(ST) + '<rect x="10" y="13" width="5" height="22" rx="2" fill="#ff595e"/><rect x="18" y="14" width="5" height="20" rx="2" fill="#ffca3a"/><rect x="26" y="15" width="5" height="18" rx="2" fill="#8ac926"/><rect x="34" y="16" width="5" height="16" rx="2" fill="#36c5f0"/>'),
     music: tile(trk(ST) + '<path d="M20 20V7l12-3v12" fill="none" stroke="#8e24aa" stroke-width="3"/><ellipse cx="17" cy="21" rx="4.5" ry="3.5" fill="#8e24aa"/><ellipse cx="29" cy="17" rx="4.5" ry="3.5" fill="#8e24aa"/>'),
     free: '<path d="M8 32c6-12 26-12 32 0" fill="none" stroke="#558b2f" stroke-width="5" stroke-linecap="round"/><circle cx="24" cy="18" r="10" fill="#8bc34a" stroke="#33691e" stroke-width="2.5"/><path d="M19 18l4 4 7-7" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>',
-    school: '<path d="M24 6l5 11 12 2-9 8 2 12-10-6-10 6 2-12-9-8 12-2z" fill="#ffd54f" stroke="#d48817" stroke-width="2.5" stroke-linejoin="round"/>'
+    school: '<path d="M24 6l5 11 12 2-9 8 2 12-10-6-10 6 2-12-9-8 12-2z" fill="#ffd54f" stroke="#d48817" stroke-width="2.5" stroke-linejoin="round"/>',
+    tutorial: '<circle cx="24" cy="24" r="16" fill="#fff3c4" stroke="#d48817" stroke-width="2.5"/><path d="M19 18.5a5.5 5.5 0 0110.5 2c0 3.2-4.5 4-4.5 7" fill="none" stroke="#8d5514" stroke-width="3.6" stroke-linecap="round"/><circle cx="24.5" cy="33.5" r="2.2" fill="#8d5514"/>'
   };
   ICONS.mu = ICONS.music;
 
@@ -602,6 +603,10 @@ var TrainHud = (function () {
     bindPress(btns.bgm, function () { st.sound = st.sound ^ 2; syncView(); emit('bgm'); });
     btns.sound = makeBtn('sound', 'sound', '', topREl, 'hud-top-btn');
     bindPress(btns.sound, function () { st.sound = st.sound ^ 1; syncView(); emit('sound'); });
+    btns.tutorial = makeBtn('tutorial', 'tutorial', '', topREl, 'hud-top-btn');
+    btns.tutorial.el.id = 'btn-tutorial-replay';
+    btns.tutorial.el.setAttribute('aria-label', '튜토리얼');
+    bindPress(btns.tutorial, function () { collapse(); emit('tutorial'); });
 
     mk('div', 'hud-mid', layer);
 

@@ -8,7 +8,7 @@
      close()     저장하고 그리기를 멈춘다(처음으로, 다른 작품 열기 전).
      pause()     화면이 숨겨질 때: 긋기를 확정하고 저장하고 멈춘다.   resume()  다시 보일 때: 다시 그린다.
      game        지금 판의 TrainLogic 객체(읽기용, 시험에서 씀).   view  지금 카메라 객체(시험용).   riders  지금 판의 TrainRiders 객체(시험용).
-   의존: TrainStore, TrainBoards, TrainLogic, TrainView, TrainInput, TrainDraw, TrainHud, TrainSound, TrainReact, TrainQuiz, TrainQuizUi, TrainRiders, TrainMissions, TrainMissionUi (모두 공개 함수로만 부른다)
+   의존: TrainStore, TrainBoards, TrainLogic, TrainView, TrainInput, TrainDraw, TrainHud, TrainSound, TrainReact, TrainQuiz, TrainQuizUi, TrainRiders, TrainMissions, TrainMissionUi, TrainTutorial (모두 공개 함수로만 부른다)
    개수: 남은 수의 살아 있는 상태는 logic 한 곳. S.edu는 그 저장본이라 budget 이벤트마다 맞추고, 저장 예약 때 meta.edu에 쓴다(문제를 맞히면 바로).
    문제 창이 열린 동안(TrainQuizUi.isOpen) 판 손짓과 버튼 명령은 버린다.
    흐름(ARCHITECTURE 3-1): rAF -> input.tick -> 손짓 -> logic.update -> 이벤트 나눠 주기 -> view/react 갱신 -> scheduler -> draw.
@@ -37,6 +37,7 @@
   var SWITCH_HIT_MIN_PX = 28;    // 분기 닿는 범위 = max(0.5z, 28)
   var RING_HIT_MIN_PX = 24;      // 끝점 자석 고리 닿는 반경 >= 24px (지름 >= 48px)
   var QUIET_MS = 450;            // 열린 직후 버튼을 막는다(첫 화면에서 누른 손가락의 뒤따르는 click이 버튼을 누르지 않게)
+  var TUTORIAL_AUTO_MS = 700;    // 자유 놀이 첫 진입 후 스포트라이트 튜토리얼 자동 시작 대기(ms)
 
   // ---- 표: 이벤트 -> 소리 (데이터로 더한다) ----
   var EVENT_SOUND = { reverse: 'bump', arrive: 'bell', joined: 'join', switch: 'clunk' };
@@ -54,7 +55,7 @@
     big: true, w: 0, h: 0, cellsVer: -1, cells: [], riders: null, extra: null, edu: null, eduDirty: false, riderAnimUntil: 0,
     drag: { mode: 'none', x: 0, y: 0, end: null, preview: null, toX: 0, toY: 0, railWarn: false },
     strokeLays: 0, lastGoTrainMs: -1e9, stationIdx: 0, chugOn: false,
-    mis: null, marks: [],      // mis: 미션 중이면 {m, run, cb, started, seenVer, actions, hints, cleared, timer}. marks: 판 위 표시 [{el,x,y,until,kind}]
+    mis: null, marks: [], tutTimer: 0,      // mis: 미션 중이면 {m, run, cb, started, seenVer, actions, hints, cleared, timer}. marks: 판 위 표시 [{el,x,y,until,kind}]
     hudState: { running: null, canUndo: null, canRedo: null, tool: '', piece: '', hand: null, following: null },
     hudBusyObj: { busy: false }, lastHudBusy: false,
     followTarget: { x: 0, y: 0, hx: 0, hy: 0 }
@@ -129,6 +130,7 @@
     S.view.setViewport(S.w, S.h, { top: lay.top, bottom: S.h - lay.bottom });
     S.input.setSize(S.w, S.h, { edgeX: lay.edgeX, edgeY: lay.edgeY });
     wake();
+    if (window.TrainTutorial) { TrainTutorial.reposition(); }
   }
 
   // ---- 버튼 상태 ----
@@ -142,6 +144,7 @@
     if (runChanged && S.view && S.w) {
       lay = TrainHud.layout(S.w, S.h);
       S.view.setViewport(S.w, S.h, { top: lay.top, bottom: S.h - lay.bottom });
+      if (window.TrainTutorial) { TrainTutorial.reposition(); }
     }
   }
 
@@ -162,9 +165,15 @@
           if (placed && placed.t !== 'mu') {
             TrainReact.react('rail', 'tap', { x: e.x + 0.5, y: e.y + 0.5 }, tMs, 'rail' + e.x + ',' + e.y);
           }
+          if ((e.kind === 'place' || e.kind === 'path') && window.TrainTutorial) {
+            TrainTutorial.notify('place', e);
+          }
         }
       }
-      else if (e.type === 'depart') { TrainSound.play(WHISTLE[S.game.trains[e.train].kind] || 'whistle'); }
+      else if (e.type === 'depart') {
+        TrainSound.play(WHISTLE[S.game.trains[e.train].kind] || 'whistle');
+        if (window.TrainTutorial) { TrainTutorial.notify('depart', e); }
+      }
       else if (e.type === 'note' || e.type === 'notePreview') {
         TrainSound.play('note' + e.n);
         TrainReact.react('mu', 'tap', { x: e.x + 0.5, y: e.y + 0.5 }, tMs, 'mu' + e.x + ',' + e.y, { note: e.n });
@@ -219,6 +228,7 @@
 
   function openQuiz(kind) {
     if (TrainQuizUi.isOpen()) { return; }
+    if (window.TrainTutorial) { TrainTutorial.notify('quiz', { kind: kind }); TrainTutorial.stop(); }
     if (S.game.stroking()) { S.game.strokeCancel(); S.view.touchEnd(0, 0); }
     clearEndDrag(); S.input.cancelAll();
     TrainQuizUi.open(S.edu, kind, onQuiz, { seen: !!S.store.meta().seen.quiz });
@@ -449,6 +459,7 @@
       if (res.committed) {
         labelNewStation();
         if (lastCell) { TrainReact.react('rail', 'tap', { x: lastCell.x + 0.5, y: lastCell.y + 0.5 }, nowMs(), 'rail' + lastCell.x + ',' + lastCell.y); }
+        if (window.TrainTutorial) { TrainTutorial.notify('dragEnd', res); }
       }
       return;
     }
@@ -542,13 +553,19 @@
       var tr = S.game.trains[0], kind = tr ? tr.kind : 'steam', p = S.game.pose(0);
       TrainSound.play(WHISTLE[kind] || 'whistle');
       if (p) { TrainReact.react('train', 'tap', { x: p.x, y: p.y }, nowMs(), 'train0'); }
+      if (window.TrainTutorial) { TrainTutorial.notify('horn'); }
     },
     follow: function () {
       var on = !S.view.isFollowing();
       if (on && !S.game.pose(0)) { TrainHud.shake('follow'); return; }
       S.view.setFollowing(on);
     },
-    go: toggleGo, quiz: openQuiz
+    go: function () {
+      toggleGo();
+      if (S.game.running && window.TrainTutorial) { TrainTutorial.notify('go', { running: true }); }
+    },
+    quiz: openQuiz,
+    tutorial: function () { if (window.TrainTutorial) { TrainTutorial.start(true); } }
   };
 
   function onCommand(name, arg) {
@@ -610,6 +627,9 @@
     updateMarks(tMs);
     viewMoved = S.view.update(dtMs);
     viewMoved = followTrain() || viewMoved;
+    if ((viewMoved || S.view.isMoving()) && window.TrainTutorial && TrainTutorial.isActive()) {
+      TrainTutorial.reposition();
+    }
     TrainReact.update(tMs);
     if (moved || viewMoved) { S.sched.markMinor(); }
     fillTrains();
@@ -756,6 +776,27 @@
     });
     S.input.attach(canvas, function (list) { handle(list, nowMs()); });
     TrainHud.init($('hudRoot'), onCommand);
+    if (window.TrainTutorial && TrainTutorial.init) {
+      TrainTutorial.init({
+        getGame: function () { return S.game; },
+        getView: function () { return S.view; },
+        getExtra: function () { return S.extra; },
+        isMission: function () { return !!S.mis; },
+        isOpen: function () { return S.opened; },
+        onWake: wake,
+        onStartTrain: function () {
+          if (S.game && !S.game.running) { toggleGo(); syncHud(); wake(); }
+        },
+        onStopTrain: function () {
+          if (S.game && S.game.running) { S.game.stopTrain(); syncHud(); wake(); }
+        },
+        onSelectSmart: function () {
+          chooseTool('piece');
+          S.piece = 'smart';
+          syncHud();
+        }
+      });
+    }
     window.addEventListener('resize', function () { if (S.opened) { resize(); } });
     window.addEventListener('orientationchange', function () { setTimeout(function () { if (S.opened) { resize(); } }, 150); });
     document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
@@ -789,7 +830,10 @@
 
   function open(work, opt) {
     var parts = opt.mission ? null : loadParts(work);
+    var skipTut = /[?&]notut=1(&|$)/.test((window.location && window.location.search) || '');
     initOnce();
+    if (S.tutTimer) { clearTimeout(S.tutTimer); S.tutTimer = 0; }
+    if (window.TrainTutorial) { TrainTutorial.stop(); }
     endMission(); clearMarks();
     S.store = opt.store; S.slot = opt.slot; S.onHome = opt.onHome || null;
     S.tool = drawOn() ? 'draw' : 'piece'; S.piece = 'smart'; S.hand = false; S.dir = 1; S.chugOn = false; clearEndDrag(); S.stationIdx = -1;   // 도구 상태는 저장하지 않으니 옛 선 긋기 상태가 와도 스마트 조각 놓기로 시작
@@ -807,6 +851,16 @@
     syncHud();
     S.pollId = setInterval(function () { if (S.opened) { S.sched.tick(nowMs()); } }, SAVE_POLL_MS);
     wake();
+    if (!opt.mission && !skipTut && window.TrainTutorial && !TrainTutorial.isSeen()) {
+      S.tutTimer = setTimeout(function () {
+        S.tutTimer = 0;
+        if (S.opened && !S.mis && window.TrainTutorial && !TrainQuizUi.isOpen() &&
+            !(window.TrainHome && TrainHome.isOpen && TrainHome.isOpen()) &&
+            !(window.TrainMissionUi && TrainMissionUi.isOpen && TrainMissionUi.isOpen())) {
+          TrainTutorial.start(false);
+        }
+      }, TUTORIAL_AUTO_MS);
+    }
   }
 
   function pause() {
@@ -819,6 +873,8 @@
 
   function close() {
     if (!S.opened) { return; }
+    if (S.tutTimer) { clearTimeout(S.tutTimer); S.tutTimer = 0; }
+    if (window.TrainTutorial) { TrainTutorial.stop(); }
     pause();
     S.opened = false;
     if (S.chugOn) { TrainSound.chug(0); S.chugOn = false; }

@@ -259,6 +259,9 @@
   .hud-mode-chip:not(.hud-mode-mission) .hud-chip-txt { display: none; }
   .hud-mode-mission .hud-chip-ico { display: none; }
 }
+@media (max-width: 460px) {
+  .hud-mode-chip:not(.hud-mode-mission) { display: none; }
+}
 
 /* ---- 중앙 투명 작업 영역 ---- */
 .hud-mid { grid-row: 2; pointer-events: none; }
