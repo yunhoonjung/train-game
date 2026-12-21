@@ -33,6 +33,9 @@
        takeEvents() → 이벤트 배열(최대 32, ARCHITECTURE 4-1: reverse, jump, enter, loop, arrive, depart, cars, lay, edit, joined, budget, short)
        dump() → {p, fx, st, sw, tr}(fx=fixed 칸 좌표 x,y 평평한 배열)(SPEC 7-2 형식). load(obj, opt?) → 버린 항목 수, obj가 이상하면 -1(판은 그대로)
          load로 들어온 칸은 fixed(지워도 개수를 돌려주지 않음). opt {fixed:false}이면 일반 칸(단 obj.fx에 적힌 칸은 계속 fixed). 개수는 dump/load에 없다
+     분기(SPEC 8절. 조각 yl yr yt(Y분기), cross(교차)는 상태 0/1. 개수는 rail 1)
+       toggleSwitch(x, y) → 'now' | 'reserved'(차량이 걸쳐 있어 예약) | 'cancelled' | false.  setAuto(x, y, on) → 자동 분기(Y만). 예약과 자동 전환은 마지막 차량이 나간 update에서
+       switchAt(x, y) → {state, auto, pending, locked} 또는 null. 이벤트 {type:'switch', x, y, state}(바뀔 때마다. 가지로 들어와 열릴 때도)
      개수(EDU 1절. setBudget을 부르지 않으면 제한 없음, 동작 변화 없음)
        setBudget({rail, obj, railMax?, objMax?} | null)  남은 개수 정하기. null이면 제한 없음. 이벤트 budget
        getBudget() → {rail, obj} 또는 null.  short(kind 'rail'|'obj') → 남은 것이 0이면 true
@@ -52,6 +55,7 @@
   var MAX_EVENTS = 32;
   var MAX_TRAINS = 3;
   var STROKE_MARGIN = 0.12;  // 칸 경계를 이만큼 넘어야 다음 칸으로 본다(손 떨림)
+  var CAR_HALF = 0.38;       // 차량 중심에서 앞뒤 끝까지(칸). 분기 잠금 판단에 씀
   var CAR_GAP = 0.78;        // 차량 중심 사이(칸)
   var END_GAP = 0.42;        // 막다른 길: 맨 앞 차량 중심이 선로 끝에서 이만큼에 서면 되돌아섬(칸)
   var END_WAIT_S = 0.3;      // 막다른 길에서 서 있는 시간
@@ -77,7 +81,11 @@
         curve: { links: [[0, 1]], no: 1, c: 'rail' },
         station: { links: [[1, 3]], no: 2, onStraight: true, station: true, c: 'obj' },
         tunnel: { links: [[1, 3]], no: 3, onStraight: true, c: 'obj' },
-        cross: { links: [[1, 3], [0, 2]], no: 4, c: 'rail' }
+        cross: { links: [[1, 3], [0, 2]], no: 4, c: 'rail', sw: { states: [[[1, 3], [0, 2]], [[0, 1], [2, 3]]] } },
+        // 분기: links는 이어짐(놓기, 덩어리)용 전부, sw.states[상태]는 그 상태에 열린 길, sw.stem은 줄기 변(r0)
+        yl: { links: [[2, 0], [2, 3]], no: 5, c: 'rail', sw: { stem: 2, states: [[[2, 0]], [[2, 3]]] } },
+        yr: { links: [[2, 0], [2, 1]], no: 6, c: 'rail', sw: { stem: 2, states: [[[2, 0]], [[2, 1]]] } },
+        yt: { links: [[2, 3], [2, 1]], no: 7, c: 'rail', sw: { stem: 2, states: [[[2, 3]], [[2, 1]]] } }
       },
       cross: 'cross',     // 직선끼리 가로지를 때 쓰는 조각
       byTurn: { 1: 'curve', 2: 'straight' },
@@ -118,8 +126,16 @@
     });
   }
 
+  // 모양 비교용 열쇠. Y분기는 상태별 길도 넣는다(교차는 돌려도 같은 조각으로 두어 r은 늘 0, 꺾기는 [0,1]+[2,3])
   function linkKey(shape, piece) {
-    return pieceLinks(shape, piece).map(function (l) {
+    var def = shape.pieces[piece.t].sw, all = pieceLinks(shape, piece);
+    if (def && def.stem !== undefined) {
+      def.states.forEach(function (st, k) {
+        all = all.concat(st.map(function (l) { return [(l[0] + piece.r) % shape.n, (l[1] + piece.r) % shape.n, k]; }));
+      });
+    }
+    return all.map(function (l) {
+      if (l.length > 2) { return 's' + l[2] + ':' + Math.min(l[0], l[1]) + '-' + Math.max(l[0], l[1]); }
       return Math.min(l[0], l[1]) + '-' + Math.max(l[0], l[1]);
     }).sort().join();
   }
@@ -191,6 +207,7 @@
     var change = null;        // 편집 중: 칸 번호 → 처음 값
     var stroke = null;        // {mode, saved: 칸 번호 → 처음 값, path, last}
     var stationKeys = {};     // 역이 있는 칸 번호
+    var sw = {}, swKept = {};              // 분기 칸 번호 → {s 열린 길 0/1, auto, pend 전환 예약, arm 자동 분기 차례 대기}. 조각 밖에 둔다(전환은 되돌리기 대상이 아님)
     var comp = {}, compNext = 0, compDirty = true;   // 칸 번호 → 덩어리 번호
     var dirtyBox = null;
     var events = [];
@@ -239,6 +256,43 @@
       return exitFor(c.x, c.y, opp(d)) >= 0;
     }
     function connected(x, y, d) { return exitFor(x, y, d) >= 0 && facing(x, y, d); }
+    // ---- 분기 ----
+    function swDef(p) { return p ? shape.pieces[p.t].sw || null : null; }
+    function rotLinks(list, r) {
+      return list.map(function (l) { return [(l[0] + r) % n, (l[1] + r) % n]; });
+    }
+    function stemOf(p) { var def = swDef(p); return def && def.stem !== undefined ? (def.stem + p.r) % n : -1; }
+    // 이 칸의 상태 s에서 열린 길들
+    function openLinks(p, s) { return rotLinks(swDef(p).states[s], p.r); }
+    function swAt(x, y) { return has(sw, y * w + x) ? sw[y * w + x] : null; }
+    function otherEnd(links, from) {
+      var k;
+      for (k = 0; k < links.length; k++) {
+        if (links[k][0] === from) { return links[k][1]; }
+        if (links[k][1] === from) { return links[k][0]; }
+      }
+      return -1;
+    }
+    /* 변 from으로 들어가면 나가는 변(분기는 지금 상태 기준, 가지로 들어오면 줄기), 없으면 -1.
+       분기가 아닌 조각은 exitFor와 같다. 왜: 이어짐(exitFor)은 상태와 무관하고 달리는 길만 상태를 따라야 한다 */
+    function routeFor(x, y, from) {
+      var p = get(x, y), st, stem;
+      if (!swDef(p)) { return exitFor(x, y, from); }
+      st = swAt(x, y);
+      stem = stemOf(p);
+      if (stem >= 0 && from !== stem) { return exitFor(x, y, from) >= 0 ? stem : -1; }
+      return otherEnd(openLinks(p, st ? st.s : 0), from);
+    }
+    // 지나온 길 a→b가 이 칸에서 어느 상태로든 가능한가. 왜: 전환해도 이미 지나온 길이 깨지면 안 된다
+    function hasRoute(x, y, a, b) {
+      var p = get(x, y), def = swDef(p), s;
+      if (!p) { return false; }
+      if (exitFor(x, y, a) === b) { return true; }
+      for (s = 0; def && s < def.states.length; s++) {
+        if (otherEnd(openLinks(p, s), a) === b) { return true; }
+      }
+      return false;
+    }
     function connectedEnds(c) {
       var out = [], d;
       for (d = 0; d < n; d++) { if (connected(c.x, c.y, d)) { out.push(d); } }
@@ -306,7 +360,16 @@
       if (change && !has(change, key)) { change[key] = prev; }
       if (stroke && !has(stroke.saved, key)) { stroke.saved[key] = prev; }
       if (isStation(piece)) { stationKeys[key] = true; } else { delete stationKeys[key]; }
+      trackSwitch(key, prev, piece);
       markDirty(x, y);
+    }
+    // 분기 상태는 조각이 바뀔 때 따라간다. 같은 종류를 돌리면 유지, 지우면 잠깐 기억해 되돌리기 때 상태도 돌아옴
+    function trackSwitch(key, prev, piece) {
+      var had = has(sw, key) ? sw[key] : null;
+      if (had && !(piece && prev && piece.t === prev.t)) { swKept[key] = { t: prev.t, st: had }; delete sw[key]; had = null; }
+      if (!swDef(piece) || had) { return; }
+      sw[key] = swKept[key] && swKept[key].t === piece.t ? swKept[key].st : { s: 0, auto: false, pend: false, arm: false };
+      delete swKept[key];
     }
     function putAt(c, piece) { put(c.x, c.y, piece); }
 
@@ -350,6 +413,7 @@
     function edit(kind, fn) {
       var list;
       game.strokeEnd();
+      swKept = {};   // 분기 상태 기억은 바로 다음 되돌리기 한 번만을 위한 것
       change = {};
       fn();
       list = diffList(change);
@@ -523,6 +587,7 @@
       if (stroke || !isNum(px) || !isNum(py)) { return false; }
       var c = shape.cellAt(px, py);
       if (!inside(c.x, c.y)) { return false; }
+      swKept = {};
       stroke = {
         mode: mode === 'erase' ? 'erase' : 'draw', saved: {}, path: [c], last: { x: px, y: py },
         base: bud ? { rail: bud.rail, obj: bud.obj } : null, shortAt: 0   // base: 긋기 전 개수(취소하면 이만큼으로)
@@ -728,7 +793,7 @@
        e: path 처음부터 기관차 중심까지 거리(칸). 차량 j(0 기관차, 1, 2 객차)는 e - j*CAR_GAP.
        dir +1이면 기관차가 끌고, -1이면 민다(맨 뒤 차량 lead가 맨 앞). 되돌아서도 차량 순서는 그대로다. */
     function seg(x, y, a, b) { return { x: x, y: y, a: a, b: b, len: geo[a][b].len }; }
-    function validSeg(s) { return exitFor(s.x, s.y, s.a) === s.b; }
+    function validSeg(s) { return hasRoute(s.x, s.y, s.a, s.b); }
     function pathLen(tr) {
       var k, sum = 0;
       for (k = 0; k < tr.path.length; k++) { sum += tr.path[k].len; }
@@ -779,7 +844,7 @@
       if (!facing(s.x, s.y, s.b)) { return false; }
       c = shape.neighbor(s.x, s.y, s.b);
       a = opp(s.b);
-      tr.path.push(seg(c.x, c.y, a, exitFor(c.x, c.y, a)));
+      tr.path.push(seg(c.x, c.y, a, routeFor(c.x, c.y, a)));
       return true;
     }
     function extendStart(tr) {
@@ -787,7 +852,7 @@
       if (!facing(s.x, s.y, s.a)) { return false; }
       c = shape.neighbor(s.x, s.y, s.a);
       b = opp(s.a);
-      added = seg(c.x, c.y, exitFor(c.x, c.y, b), b);
+      added = seg(c.x, c.y, routeFor(c.x, c.y, b), b);
       tr.path.unshift(added);
       tr.e += added.len;
       return true;
@@ -808,7 +873,7 @@
         c = shape.neighbor(cx, cy, d);
         inEdge = opp(d);
         if (homeA >= 0 && c.x === x && c.y === y && inEdge === homeA) { return { len: len, loop: true }; }
-        ex = exitFor(c.x, c.y, inEdge);
+        ex = routeFor(c.x, c.y, inEdge);
         len += geo[inEdge][ex].len;
         cx = c.x; cy = c.y; d = ex;
       }
@@ -872,7 +937,7 @@
     }
     // 칸 가운데에 올린다. from(들어온 변)이 그 칸의 길에 있으면 그 방향, 아니면 이어진 쪽을 보게
     function putTrain(tr, c, from) {
-      var links = pieceLinks(shape, get(c.x, c.y)), l = links[0], k, turn, ex = exitFor(c.x, c.y, from);
+      var links = pieceLinks(shape, get(c.x, c.y)), l = links[0], k, turn, ex = routeFor(c.x, c.y, from);
       if (isInt(from) && ex >= 0) { resetPath(tr, c.x, c.y, from, ex, geo[from][ex].len / 2); return; }
       for (k = 1; k < links.length && !connected(c.x, c.y, l[0]) && !connected(c.x, c.y, l[1]); k++) {
         l = links[k];                   // 교차는 이어진 길을 고른다
@@ -907,8 +972,8 @@
     function reorient(tr, loc, q) {
       var s = tr.path[loc.i], p = get(s.x, s.y), ta = tr.dir > 0 ? s.a : s.b, tb = tr.dir > 0 ? s.b : s.a;
       var f = tr.dir > 0 ? (q - loc.start) / s.len : (loc.start + s.len - q) / s.len, ex, l, u, v, c, ns;
-      ex = exitFor(s.x, s.y, ta);
-      if (ex >= 0) { tb = ex; } else if (exitFor(s.x, s.y, tb) >= 0) { ta = exitFor(s.x, s.y, tb); } else {
+      ex = routeFor(s.x, s.y, ta);
+      if (ex >= 0) { tb = ex; } else if (routeFor(s.x, s.y, tb) >= 0) { ta = routeFor(s.x, s.y, tb); } else {
         l = pieceLinks(shape, p)[0];
         u = shape.units[l[0]]; v = shape.units[tb];
         c = u[0] * v[0] + u[1] * v[1] > EPS;   // 가던 방향에 가까운 쪽으로
@@ -929,7 +994,7 @@
       ex = tr.dir > 0 ? s.b : s.a;
       if (facing(s.x, s.y, ex)) {        // 앞 칸이 이어져 있으면 거기로
         c = shape.neighbor(s.x, s.y, ex);
-        resetPath(tr, c.x, c.y, opp(ex), exitFor(c.x, c.y, opp(ex)), 0);
+        resetPath(tr, c.x, c.y, opp(ex), routeFor(c.x, c.y, opp(ex)), 0);
         trainEvent('jump', tr);
         return;
       }
@@ -940,10 +1005,75 @@
     function deadAhead(tr, i) {
       return tr.dir > 0 ? i === tr.path.length - 1 && endDead(tr) : i === 0 && startDead(tr);
     }
+    function setSwitch(x, y, state) {
+      var st = swAt(x, y);
+      st.s = state;
+      markDirty(x, y); game.version++;
+      emit({ type: 'switch', x: x, y: y, state: state });
+    }
+    // 분기 칸에 변 from으로 들어옴: 닫힌 가지면 그 길이 열리고(예약 취소), 자동 분기는 줄기로 들어오면 나갈 때 바꿀 차례를 잡는다
+    function enterSwitch(s, from) {
+      var p = get(s.x, s.y), st = swAt(s.x, s.y), k;
+      if (!st || stemOf(p) < 0) { return; }
+      if (from === stemOf(p)) { if (st.auto) { st.arm = true; } return; }
+      for (k = 0; k < 2; k++) {
+        if (otherEnd(openLinks(p, k), from) >= 0 && st.s !== k) { st.pend = false; setSwitch(s.x, s.y, k); }
+      }
+    }
+    // 차량이 하나라도 칸에 걸쳐 있으면 true(잠금). 숨은 차량은 세지 않는다
+    function occupied(x, y) {
+      var k, j, pos, q, tr, t, s;
+      for (t = 0; t < game.trains.length; t++) {
+        tr = game.trains[t];
+        if (!tr.on) { continue; }
+        for (pos = 0, k = 0; k < tr.path.length; pos += tr.path[k].len, k++) {
+          s = tr.path[k];
+          if (s.x !== x || s.y !== y) { continue; }
+          for (j = 0; j <= tr.cars; j++) {
+            q = carPos(tr, j);
+            if (carShown(tr, j) && q + CAR_HALF > pos + EPS && q - CAR_HALF < pos + s.len - EPS) { return true; }
+          }
+        }
+      }
+      return false;
+    }
+    // 잠금이 풀린 분기에서 예약된 전환과 자동 분기의 번갈아 바뀜을 한다
+    function serviceSwitches() {
+      var key, st, x, y;
+      for (key in sw) {
+        if (!has(sw, key)) { continue; }
+        st = sw[key]; x = keyX(+key); y = keyY(+key);
+        if (!(st.pend || st.arm) || occupied(x, y)) { continue; }
+        if (st.arm) { st.arm = false; setSwitch(x, y, 1 - st.s); }
+        if (st.pend) { st.pend = false; setSwitch(x, y, 1 - st.s); }
+      }
+    }
+    /* 분기 톡(SPEC 8-3). 반환: 'now' 바로 바뀜, 'reserved' 차량이 걸쳐 있어 예약, 'cancelled' 예약 취소, false 분기가 아님 */
+    game.toggleSwitch = function (x, y) {
+      var st = inside(x, y) ? swAt(x, y) : null;
+      if (!st) { return false; }
+      if (occupied(x, y)) { st.pend = !st.pend; return st.pend ? 'reserved' : 'cancelled'; }
+      setSwitch(x, y, 1 - st.s);
+      return 'now';
+    };
+    /* 자동 분기 켜고 끄기(Y분기만). 반환: 바뀌었으면 true */
+    game.setAuto = function (x, y, on) {
+      var st = inside(x, y) ? swAt(x, y) : null;
+      if (!st || stemOf(get(x, y)) < 0 || st.auto === !!on) { return false; }
+      st.auto = !!on; st.arm = false;
+      markDirty(x, y); game.version++;
+      return true;
+    };
+    /* 분기 칸 정보 {state 0/1, auto, pending 예약됨, locked 차량이 걸침} 또는 null */
+    game.switchAt = function (x, y) {
+      var st = inside(x, y) ? swAt(x, y) : null;
+      return st ? { state: st.s, auto: st.auto, pending: st.pend, locked: occupied(x, y) } : null;
+    };
     // 맨 앞 차량이 새 칸에 들어감: enter, 같은 칸에 같은 변으로 다시 들어오면 loop
     function entered(tr, s) {
       var from = tr.dir > 0 ? s.a : s.b, key = (s.y * w + s.x) * n + from;
       emit({ type: 'enter', train: game.trains.indexOf(tr), x: s.x, y: s.y, from: from });
+      enterSwitch(s, from);
       if (tr.loop[key]) {
         emit({ type: 'loop', train: game.trains.indexOf(tr), x: s.x, y: s.y });
         tr.loop = {};
@@ -1098,6 +1228,7 @@
       game.trains.forEach(function (tr) {
         if (tr.on && runTrain(tr, dt)) { moved = true; }
       });
+      serviceSwitches();
       return moved;
     };
     function trainAt(index) { return game.trains[index || 0] || null; }
@@ -1161,10 +1292,31 @@
         sp: game.speed >= (SPEEDS[0] + SPEEDS[1]) / 2 ? 1 : 0
       };
     }
+    function dumpSwitches() {
+      var keys = Object.keys(sw).map(Number).sort(byNumber);
+      return keys.map(function (key) {
+        var e = [keyX(key), keyY(key), sw[key].s];
+        if (sw[key].auto) { e.push(1); }
+        return e;
+      });
+    }
+    function loadSwitches(list) {
+      var dropped = 0;
+      if (!isArray(list)) { return 0; }
+      list.forEach(function (e) {
+        var p = isArray(e) && e.length >= 3 && inside(e[0], e[1]) ? get(e[0], e[1]) : null, st;
+        if (!swDef(p) || (e[2] !== 0 && e[2] !== 1) || swAt(e[0], e[1]).touched) { dropped++; return; }
+        st = swAt(e[0], e[1]);
+        st.s = e[2]; st.touched = true;
+        st.auto = e[3] === 1 && stemOf(p) >= 0;
+      });
+      Object.keys(sw).forEach(function (k) { delete sw[k].touched; });
+      return dropped;
+    }
     game.dump = function () {
       var p = [], fx = [];  // fx: 처음 판 칸(fixed) 좌표 x,y 평평한 배열
       grid.each(function (x, y, piece) { p.push(x, y, shape.pieces[piece.t].no, piece.r); if (piece.fx) { fx.push(x, y); } });
-      return { p: p, fx: fx, st: game.stations(), sw: [], tr: game.trains.map(dumpTrain) };
+      return { p: p, fx: fx, st: game.stations(), sw: dumpSwitches(), tr: game.trains.map(dumpTrain) };
     };
     function loadPieces(list, fixed, fxList) {
       var dropped = list.length % 4, k, x, y, type, r, fxSet = {}, isFx;
@@ -1206,16 +1358,16 @@
       return dropped;
     }
     /* 저장된 판 열기. obj: dump 형식. 이상한 항목은 그것만 버린다(SPEC 7-4). 되돌리기 기록은 비운다.
-       분기(sw)는 묶음 K 전이라 모두 버린 것으로 센다. 반환: 버린 항목 수, obj 자체가 이상하면 -1 */
+       sw는 [x, y, 상태 0/1, 자동이면 1]. 분기가 아닌 칸, 상태가 이상한 것, 겹친 것은 버린 것으로 센다(분기는 trains보다 먼저 읽는다). 반환: 버린 항목 수, obj 자체가 이상하면 -1 */
     game.load = function (obj, opt) {
       var dropped;
       if (!obj || typeof obj !== 'object' || !isArray(obj.p)) { return -1; }
       if (stroke && bud && stroke.base) { setBud(stroke.base.rail, stroke.base.obj); }
       grid = TrainGrid.create(w, h);
-      history = []; change = null; stroke = null; stationKeys = {}; events = [];
+      history = []; change = null; stroke = null; stationKeys = {}; events = []; sw = {}; swKept = {};
       comp = {}; compNext = 0; compDirty = true; lastStart = null;
       game.trains = []; game.running = false;
-      dropped = loadPieces(obj.p, !(opt && opt.fixed === false), obj.fx) + loadStations(obj.st) + (isArray(obj.sw) ? obj.sw.length : 0) + loadTrains(obj.tr);
+      dropped = loadPieces(obj.p, !(opt && opt.fixed === false), obj.fx) + loadStations(obj.st) + loadSwitches(obj.sw) + loadTrains(obj.tr);
       game.version++;
       dirtyBox = { x0: 0, y0: 0, x1: w - 1, y1: h - 1 };
       return dropped;

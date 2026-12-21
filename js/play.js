@@ -3,10 +3,12 @@
    공개 함수
      open(work, opt{store, slot, onHome, fresh})  저장된 작품(store.pack 형식, 이상하면 8자 판)을 열고 그리기를 시작한다. 화면 버튼(hud)은 처음 열 때 만든다.
                  fresh=true: 판 자료로 처음 만든 작품(칸이 fixed로 개수에 안 들고, 처음 손님 1명과 짐 1개). 아니면 저장된 작품 복원.
+     open(null, {store, onHome, mission:{m, onSave(id,stars), onNext, onRetry, onList}})  미션 판을 연다(작품 보관함과 분리: 저장하지 않고 손님이 저절로 생기지 않음).
+                 미션 중 칸 규칙은 TrainMissions.cellRule(막힘 무시, 고정 칸 지우기와 바꾸기 금지, 돌리기 칸은 톡하면 회전). 완료하면 TrainMissionUi.showClear.
      close()     저장하고 그리기를 멈춘다(처음으로, 다른 작품 열기 전).
      pause()     화면이 숨겨질 때: 긋기를 확정하고 저장하고 멈춘다.   resume()  다시 보일 때: 다시 그린다.
      game        지금 판의 TrainLogic 객체(읽기용, 시험에서 씀).   view  지금 카메라 객체(시험용).   riders  지금 판의 TrainRiders 객체(시험용).
-   의존: TrainStore, TrainBoards, TrainLogic, TrainView, TrainInput, TrainDraw, TrainHud, TrainSound, TrainReact, TrainQuiz, TrainQuizUi, TrainRiders (모두 공개 함수로만 부른다)
+   의존: TrainStore, TrainBoards, TrainLogic, TrainView, TrainInput, TrainDraw, TrainHud, TrainSound, TrainReact, TrainQuiz, TrainQuizUi, TrainRiders, TrainMissions, TrainMissionUi (모두 공개 함수로만 부른다)
    개수: 남은 수의 살아 있는 상태는 logic 한 곳. S.edu는 그 저장본이라 budget 이벤트마다 맞추고, 저장 예약 때 meta.edu에 쓴다(문제를 맞히면 바로).
    문제 창이 열린 동안(TrainQuizUi.isOpen) 판 손짓과 버튼 명령은 버린다.
    흐름(ARCHITECTURE 3-1): rAF -> input.tick -> 손짓 -> logic.update -> 이벤트 나눠 주기 -> view/react 갱신 -> scheduler -> draw.
@@ -29,10 +31,14 @@
   var BUDGET_HINT_GAP_MS = 10000; // 개수 0 안내 ②의 최소 간격
   var SHORT_GAP_MS = 600;        // short 이벤트를 한 번으로 묶는 간격
   var BUDGET_HINT_REMAIN = 5;    // 이 이하로 줄면 안내 ①을 한 번
+  var MARK_HINT_MS = 3000, MARK_WAIT_MS = 1500;   // 판 위 표시(힌트 반짝임, 분기 예약)가 보이는 시간
+  var MARK_WAIT_MIN_PX = 18;     // 예약 표시 지름 최소
+  var MISSION_CLEAR_DELAY_MS = 900;   // 목표를 이루고 클리어 창이 뜨기까지(도착 연출을 볼 시간)
+  var SWITCH_HIT_MIN_PX = 28;    // 분기 닿는 범위 = max(0.5z, 28)
   var QUIET_MS = 450;            // 열린 직후 버튼을 막는다(첫 화면에서 누른 손가락의 뒤따르는 click이 버튼을 누르지 않게)
 
   // ---- 표: 이벤트 -> 소리 (데이터로 더한다) ----
-  var EVENT_SOUND = { reverse: 'bump', arrive: 'bell', joined: 'join' };
+  var EVENT_SOUND = { reverse: 'bump', arrive: 'bell', joined: 'join', switch: 'clunk' };
   var EDIT_SOUND = { place: 'place', turn: 'turn', erase: 'erase', undo: 'undo', clear: 'clear' };
   var RIDER_SOUND = { board: 'hop', alight: 'happy', cheer: 'happy', float: 'pop' };   // 손님 이벤트 -> 소리
   var RIDER_REACT = { alight: 'rider' };   // 손님 이벤트 -> react 물건 종류
@@ -45,7 +51,8 @@
     opened: false, hudReady: false, rafId: 0, lastMs: 0, idle: 0, pollId: 0,
     tool: 'piece', piece: 'straight', hand: false, dir: 1, fast: false, soundBits: 1,
     big: true, w: 0, h: 0, cellsVer: -1, cells: [], riders: null, extra: null, edu: null, eduDirty: false, riderAnimUntil: 0,
-    drag: { mode: 'none', x: 0, y: 0 }, strokeLays: 0, lastGoTrainMs: -1e9, stationIdx: 0, chugOn: false
+    drag: { mode: 'none', x: 0, y: 0 }, strokeLays: 0, lastGoTrainMs: -1e9, stationIdx: 0, chugOn: false,
+    mis: null, marks: []      // mis: 미션 중이면 {m, run, cb, started, seenVer, actions, hints, cleared, timer}. marks: 판 위 표시 [{el,x,y,until,kind}]
   };
   var canvas = null;
   var sceneTrains = [];
@@ -89,6 +96,7 @@
   // ---- 저장 ----
     function saveNow() {
     var ex = S.extra, ok;
+    if (S.mis) { return true; }     // 미션은 작품 보관함에 저장하지 않는다
     if (S.eduDirty) { S.store.setMeta({ edu: S.edu }); S.eduDirty = false; }
     ok = S.store.write(S.slot, TrainStore.pack({
       logic: S.game.dump(), riders: S.riders.dump(), cam: S.view.camera(), fun: null,
@@ -100,7 +108,7 @@
 
   // ---- 화면 크기와 카메라 ----
   function makeView(big, cam) {
-    var v = TrainView.create({ layout: big ? 'big' : 'small', boardCells: S.game.w });
+    var v = TrainView.create({ layout: big ? 'big' : 'small', boardCells: Math.max(S.game.w, S.game.h) });
     v.setCellSource(cellSource);
     if (cam) { v.setCamera(cam); }
     return v;
@@ -126,19 +134,21 @@
   // ---- 이벤트 나눠 주기 ----
   function processEvents(tMs) {
     var ev = S.game.takeEvents(), i, e, edited = false, snd;
-    var riderEv = S.riders.handle(ev);
+    var riderEv = S.riders.handle(S.mis ? TrainMissions.filterEvents(ev) : ev);
     for (i = 0; i < ev.length; i++) {
       e = ev[i];
       if (e.type === 'lay') { S.strokeLays++; TrainSound.play('lay', { step: e.step }); }
       else if (e.type === 'edit') { edited = true; snd = EDIT_SOUND[e.kind]; if (snd) { TrainSound.play(snd); } }
       else if (e.type === 'depart') { TrainSound.play(WHISTLE[S.game.trains[e.train].kind] || 'whistle'); }
       else if (EVENT_SOUND[e.type]) { TrainSound.play(EVENT_SOUND[e.type]); }
+      if (e.type === 'switch' && S.sched) { S.sched.markTrack(); }  // 분기만 바꿔도 자동 저장 예약
       if (e.type === 'budget') { onBudget(e); }
       else if (e.type === 'short') { onShort(e, tMs); }
       if (e.type === 'arrive') { TrainReact.react('station', 'pass', { x: e.x + 0.5, y: e.y + 0.5 }, tMs, 'st' + e.x + ',' + e.y); }
     }
     if (edited) { S.sched.markTrack(); syncHud(); }
     handleRiderEvents(riderEv, tMs);
+    if (S.mis && (ev.length || riderEv.length)) { missionStep(ev, riderEv); }
   }
 
   // 개수가 0인데 그으려 함: 흔들기와 소리는 600ms에 한 번, 손가락 안내 ②는 10초에 한 번
@@ -217,14 +227,32 @@
     if (p) { TrainReact.react('train', 'tap', { x: p.x, y: p.y }, tMs, 'train' + i); }
   }
 
+  // 분기(Y, 교차) 톡 = 전환(SPEC 2-3의 2번). 지우개일 때는 부르지 않는다. 분기가 아니면 false
+  function tapSwitch(x, y, tMs) {
+    var r = S.game.toggleSwitch(x, y);
+    if (!r) { return false; }
+    if (r === 'reserved') { addMark(x, y, 'wait', MARK_WAIT_MS, tMs); }
+    if (r !== 'now') { TrainSound.play('tap'); }      // 바로 바뀌면 switch 이벤트가 소리를 낸다
+    return true;
+  }
+
+  // 미션의 고정, 돌리기 칸을 톡(막힌 칸은 아무 일 없음)
+  function tapLocked(x, y, rule) {
+    if (rule === 'turn' && S.tool !== 'erase') { S.game.rotate(x, y); } else { TrainSound.play(rule === 'blocked' ? 'nope' : 'tap'); }
+  }
+
   function tapCell(x, y, tMs) {
-    var g = S.game, p = g.get(x, y), isStation = !!p && p.t === 'station';
+    var g = S.game, p = g.get(x, y), isStation = !!p && p.t === 'station', rule = S.mis ? TrainMissions.cellRule(S.mis.m, x, y) : null;
+    if (rule === 'blocked') { tapLocked(x, y, rule); return; }
+    if (S.tool !== 'erase' && tapSwitch(x, y, tMs)) { return; }
     if (isStation && S.tool !== 'erase') {
       TrainSound.play('bell'); TrainReact.react('station', 'tap', { x: x + 0.5, y: y + 0.5 }, tMs, 'st' + x + ',' + y);
+    } else if (rule) {
+      tapLocked(x, y, rule);
     } else if (S.tool === 'erase') {
       if (p) { g.erase(x, y); } else { TrainSound.play('tap'); }
-    } else if (S.tool === 'piece') {
-      g.tapPiece(x, y, S.piece);
+    } else if (S.tool === 'piece' && S.piece) {
+      g.tapPiece(x, y, S.piece); labelNewStation();
     } else {
       TrainSound.play('tap');
     }
@@ -235,16 +263,30 @@
     S.view.goTo(c.x, c.y, ZOOM_IN_MS, ZOOM_IN_Z);
   }
 
-  function onTap(g, tMs) {
-    var t = S.tool === 'erase' ? -1 : trainAt(g.x, g.y), c;
-    if (!S.hand && S.view.camera()[2] < MIN_DRAW_Z) { zoomInto(g.x, g.y); return; }
-    if (t >= 0) { tapTrain(t, tMs); return; }
-    c = S.view.toCell(g.x, g.y);
-    if (S.hand) { TrainSound.play('tap'); return; }
-    tapCell(Math.floor(c.x), Math.floor(c.y), tMs);
+  // 칸 가운데 반지름 max(0.5z, 28)px 원은 분기로 잡는다(작게 줄여도 누르기 쉽게). 없으면 null
+  function switchNear(sx, sy) {
+    var c = S.view.toCell(sx, sy), cx = Math.floor(c.x), cy = Math.floor(c.y), r = Math.max(0.5 * S.view.camera()[2], SWITCH_HIT_MIN_PX), best = null, bestD = r * r, dx, dy, pt, d;
+    for (dy = -1; dy <= 1; dy++) {
+      for (dx = -1; dx <= 1; dx++) {
+        if (!S.game.switchAt(cx + dx, cy + dy)) { continue; }
+        pt = S.view.toScreen(cx + dx + 0.5, cy + dy + 0.5); d = (pt.x - sx) * (pt.x - sx) + (pt.y - sy) * (pt.y - sy);
+        if (d <= bestD) { bestD = d; best = { x: cx + dx, y: cy + dy }; }
+      }
+    }
+    return best;
   }
 
-  function drawOn() { return !!TrainHud.config.drawMode; }   // 연필 모드(끌어 긋기)가 켜져 있는가. 꺼져 있으면 한 손가락 끌기는 모두 이동
+  function onTap(g, tMs) {
+    var t = S.tool === 'erase' ? -1 : trainAt(g.x, g.y), c, cx, cy, sw;
+    if (!S.hand && S.view.camera()[2] < MIN_DRAW_Z) { zoomInto(g.x, g.y); return; }
+    if (t >= 0) { tapTrain(t, tMs); return; }
+    c = S.view.toCell(g.x, g.y); cx = Math.floor(c.x); cy = Math.floor(c.y);   // toCell은 재사용 객체라 switchNear가 덮어쓰기 전에 정수로 꺼낸다
+    if (S.hand) { TrainSound.play('tap'); return; }
+    sw = S.tool !== 'erase' ? switchNear(g.x, g.y) : null;
+    if (sw) { tapCell(sw.x, sw.y, tMs); } else { tapCell(cx, cy, tMs); }
+  }
+
+  function drawOn() { return !S.mis && !!TrainHud.config.drawMode; }   // 연필 모드(끌어 긋기)가 켜져 있는가. 꺼져 있으면 한 손가락 끌기는 모두 이동
 
   function strokeAt(sx, sy) { var c = S.view.toCell(sx, sy); return S.game.strokeTo(c.x, c.y); }
 
@@ -341,7 +383,7 @@
   var COMMANDS = {      // 명령 이름 -> 처리(표)
     home: function () { goHome(); }, gallery: function () { goHome('shelf'); }, new: function () { goHome('newboard'); },
     sound: function () { setSound(S.soundBits ^ 1); }, bgm: function () { setSound(S.soundBits ^ 2); },
-    clear: function () { S.game.clear(); },
+    clear: function () { if (!S.mis) { S.game.clear(); } },
     goTrain: function (a, t) { goTrain(t); }, goStation: goStation, viewAll: viewAll,
     hand: function () { S.hand = !S.hand; },
     draw: function () { chooseTool('draw'); }, erase: function () { chooseTool('erase'); },
@@ -401,9 +443,11 @@
     if (!S.opened || document.hidden) { return; }
     dtMs = Math.min(Math.max(tMs - S.lastMs, 0), MAX_DT_MS); S.lastMs = tMs;
     handle(S.input.tick(tMs), tMs);
+    if (S.mis) { missionAutoStart(); }
     moved = S.game.update(dtMs / 1000);
     processEvents(tMs);
-    handleRiderEvents(S.riders.update(dtMs / 1000), tMs);
+    if (!S.mis) { handleRiderEvents(S.riders.update(dtMs / 1000), tMs); }     // 미션에서는 손님이 저절로 생기지 않는다
+    updateMarks(tMs);
     viewMoved = S.view.update(dtMs);
     viewMoved = followTrain() || viewMoved;
     TrainReact.update(tMs);
@@ -415,7 +459,7 @@
     more = TrainDraw.frame(scene, S.view, tMs);
     syncChug(); syncHud();
     TrainHud.setState({ busy: S.input.activeCount() > 0 });
-    if (S.game.running || tMs < S.riderAnimUntil || moved || viewMoved || more || busy || S.view.isMoving()) { S.idle = 0; }
+    if (S.game.running || tMs < S.riderAnimUntil || moved || viewMoved || more || busy || S.marks.length || S.view.isMoving()) { S.idle = 0; }
     else { S.idle++; }
     if (S.idle < IDLE_FRAMES) { S.rafId = requestAnimationFrame(frame); }
   }
@@ -423,6 +467,101 @@
   function wake() {
     S.idle = 0;
     if (S.opened && !S.rafId && !document.hidden) { S.lastMs = nowMs(); S.rafId = requestAnimationFrame(frame); }
+  }
+
+  // ---- 판 위 표시(칸에 얹는 둥근 점/테두리). 카메라가 움직여도 칸을 따라간다 ----
+  function addMark(x, y, kind, ms, tMs) {
+    var el = document.createElement('div');
+    el.className = 'pl-mark pl-' + kind;
+    document.body.appendChild(el);
+    S.marks.push({ el: el, x: x, y: y, kind: kind, until: tMs + ms });
+    wake();
+  }
+
+  function updateMarks(tMs) {
+    var i, m, c, z = S.view.camera()[2], pt, d;
+    for (i = S.marks.length - 1; i >= 0; i--) {
+      m = S.marks[i];
+      if (tMs > m.until) { m.el.parentNode.removeChild(m.el); S.marks.splice(i, 1); continue; }
+      d = m.kind === 'wait' ? Math.max(MARK_WAIT_MIN_PX, 0.3 * z) : 0.9 * z;
+      pt = m.kind === 'wait' ? S.view.toScreen(m.x + 0.8, m.y + 0.2) : S.view.toScreen(m.x + 0.5, m.y + 0.5);
+      c = m.el.style;
+      c.width = d + 'px'; c.height = d + 'px'; c.left = (pt.x - d / 2) + 'px'; c.top = (pt.y - d / 2) + 'px';
+    }
+  }
+
+  function clearMarks() {
+    S.marks.forEach(function (m) { if (m.el.parentNode) { m.el.parentNode.removeChild(m.el); } });
+    S.marks.length = 0;
+  }
+
+  // ---- 미션(SPEC 10-2). 규칙 판정은 TrainMissions, 그림은 TrainMissionUi가 맡고 여기서는 잇기만 한다 ----
+  function labelNewStation() {      // 아이가 세운 역(6번)에 미션이 정한 그림표를 준다
+    var ns = S.mis && S.mis.m.newStation, p;
+    if (!ns) { return; }
+    p = S.game.get(ns.x, ns.y);
+    if (p && p.t === 'station' && p.i !== ns.i) { S.game.setStation(ns.x, ns.y, { i: ns.i }); }
+  }
+
+  function missionAutoStart() {     // go 칸이 모두 이어지면 기차가 저절로 출발(한 번)
+    var M = S.mis, tr = M.m.tr;
+    if (M.started || M.seenVer === S.game.version) { return; }
+    M.seenVer = S.game.version;
+    if (TrainMissions.ready(S.game, M.m) && S.game.startTrain(tr.x, tr.y, tr.from)) { M.started = true; }
+  }
+
+  function showMissionClear() {
+    var M = S.mis;
+    if (!M || !S.opened) { return; }
+    TrainSound.play('win');
+    TrainMissionUi.showClear({
+      mission: M.m, stars: TrainMissions.stars(M.m, { actions: M.actions, hints: M.hints }),
+      onSave: M.cb.onSave, onNext: M.cb.onNext, onRetry: M.cb.onRetry, onList: M.cb.onList
+    });
+  }
+
+  function missionStep(ev, riderEv) {      // 이벤트로 목표 판정과 동작 수 세기
+    var M = S.mis, i, res;
+    for (i = 0; i < ev.length; i++) { if (ev[i].type === 'edit' && (ev[i].kind === 'place' || ev[i].kind === 'turn')) { M.actions++; } }
+    if (M.cleared) { return; }
+    res = M.run.handle(ev.concat(riderEv));
+    TrainMissionUi.setGoals(res.goals);
+    if (res.done) { M.cleared = true; M.timer = setTimeout(showMissionClear, MISSION_CLEAR_DELAY_MS); }
+  }
+
+  function missionHint() {          // 전구: 아직 안 맞는 정답 칸을 반짝이게
+    var h = S.mis && !S.mis.cleared ? TrainMissions.hint(S.mis.m, S.game) : null;
+    if (!h) { TrainSound.play('nope'); return; }
+    S.mis.hints++;
+    TrainSound.play('tap');
+    addMark(h.x, h.y, 'hint', MARK_HINT_MS, nowMs());
+  }
+
+  function startMission(cfg) {
+    var m = cfg.m, ex = { shape: 'square', w: m.w, h: m.h, t: 0 };
+    S.extra = ex;
+    S.game = TrainLogic.createGame({ w: m.w, h: m.h, shape: 'square' });
+    S.game.load(TrainMissions.buildBoard(m));
+    S.riders = TrainRiders.create(S.game, { seed: Date.now() % SEED_MOD });
+    S.riders.load(TrainMissions.riderState(m, S.game));
+    S.game.setBudget(null); S.game.takeEvents();
+    S.edu = TrainQuiz.normalize(S.store.meta().edu); S.eduDirty = false;
+    S.mis = { m: m, cb: cfg, run: TrainMissions.start(m), started: false, seenVer: -1, actions: 0, hints: 0, cleared: false, timer: 0 };
+    scene.game = S.game; scene.riders = S.riders; S.cellsVer = -1;
+    S.fast = false; S.game.setSpeed(SPEED_SLOW);
+    S.view = makeView(S.big, null);
+    TrainDraw.invalidate(); TrainReact.reset();
+    S.piece = m.tools.pieces[0] || ''; S.tool = 'piece';
+    TrainHud.setState({ mission: true, pieces: m.tools.pieces.slice(), piece: S.piece, tool: 'piece' });
+    TrainMissionUi.showGoals(m, S.mis.run.goals, document.body, missionHint);
+  }
+
+  function endMission() {
+    if (!S.mis) { return; }
+    clearTimeout(S.mis.timer);
+    TrainMissionUi.hideGoals(); TrainMissionUi.close();
+    S.mis = null; S.piece = 'straight';
+    TrainHud.setState({ mission: false, pieces: TrainHud.defaultPieces(), piece: S.piece });
   }
 
   // ---- 열고 닫기 ----
@@ -465,12 +604,13 @@
   }
 
   function open(work, opt) {
-    var parts = loadParts(work);
+    var parts = opt.mission ? null : loadParts(work);
     initOnce();
+    endMission(); clearMarks();
     S.store = opt.store; S.slot = opt.slot; S.onHome = opt.onHome || null;
     S.tool = drawOn() ? 'draw' : 'piece'; S.hand = false; S.dir = 1; S.chugOn = false; S.drag.mode = 'none'; S.stationIdx = -1;   // 도구 상태는 저장하지 않으니 옛 선 긋기 상태가 와도 조각 놓기로 시작
     S.riderAnimUntil = 0;
-    applyParts(parts, !!opt.fresh);
+    if (opt.mission) { startMission(opt.mission); } else { applyParts(parts, !!opt.fresh); }
     S.soundBits = TrainSound.mode();
     S.sched = TrainStore.scheduler({ save: saveNow, busy: function () { return S.game.stroking(); }, now: nowMs });
     S.opened = true;
@@ -478,7 +618,7 @@
     TrainHud.setState({ sound: S.soundBits, speed: S.fast ? 'fast' : 'slow', dir: 1, train: S.game.trains[0] ? S.game.trains[0].kind : 'steam', warn: S.store.failed() });
     quietHud();
     resize();
-    if (!parts.cam) { viewAll(); }
+    if (opt.mission) { S.view.fit(0, 0, opt.mission.m.w - 1, opt.mission.m.h - 1); } else if (!parts.cam) { viewAll(); }
     syncHud();
     S.pollId = setInterval(function () { if (S.opened) { S.sched.tick(nowMs()); } }, SAVE_POLL_MS);
     wake();
@@ -499,10 +639,11 @@
     if (S.chugOn) { TrainSound.chug(0); S.chugOn = false; }
     clearInterval(S.pollId); S.pollId = 0;
     if (S.rafId) { cancelAnimationFrame(S.rafId); S.rafId = 0; }
+    endMission(); clearMarks();
   }
 
   window.TrainPlay = {
     open: open, close: close, pause: pause, resume: function () { if (S.opened) { wake(); } },
-    get game() { return S.game; }, get view() { return S.view; }, get riders() { return S.riders; }
+    get game() { return S.game; }, get view() { return S.view; }, get riders() { return S.riders; }, get mission() { return S.mis; }
   };
 })();

@@ -29,7 +29,7 @@ function makeServer(port, opts) {
     const f = path.join(ROOT, rel);
     if (!f.startsWith(ROOT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end('nf'); }
     let body = fs.readFileSync(f);
-    if (rel === 'sw.js' && opts.swVersion) body = Buffer.from(body.toString().replace("'v4'", `'${opts.swVersion}'`));
+    if (rel === 'sw.js' && opts.swVersion) body = Buffer.from(body.toString().replace("'v5'", `'${opts.swVersion}'`));
     res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
     res.end(body);
   });
@@ -79,7 +79,7 @@ const rmrf = p => { try { fs.rmSync(p, { recursive: true, force: true }); } catc
 
 const PORT = 8100 + Math.floor(Math.random() * 500);
 const BASE = `http://localhost:${PORT}/train-game/`;
-const EXPECT = ['/train-game/', '/train-game/index.html', '/train-game/manifest.json', '/train-game/css/style.css', '/train-game/js/pwa.js', '/train-game/js/logic.js', '/train-game/js/play.js', '/train-game/js/home.js', '/train-game/js/hud.js', '/train-game/css/quiz.css', '/train-game/js/quiz.js', '/train-game/js/riders.js', '/train-game/js/quiz-ui.js', '/train-game/js/main.js', '/train-game/icons/icon-192.png', '/train-game/icons/icon-512.png', '/train-game/icons/icon-maskable-512.png'];
+const EXPECT = ['/train-game/', '/train-game/index.html', '/train-game/manifest.json', '/train-game/css/style.css', '/train-game/js/pwa.js', '/train-game/js/logic.js', '/train-game/js/play.js', '/train-game/js/home.js', '/train-game/js/hud.js', '/train-game/css/quiz.css', '/train-game/js/quiz.js', '/train-game/js/riders.js', '/train-game/js/quiz-ui.js', '/train-game/js/main.js', '/train-game/css/mission.css', '/train-game/js/missions.js', '/train-game/js/mission-ui.js', '/train-game/icons/icon-192.png', '/train-game/icons/icon-512.png', '/train-game/icons/icon-maskable-512.png'];
 
 // 시험 1, 2, 6
 {
@@ -143,11 +143,11 @@ const EXPECT = ['/train-game/', '/train-game/index.html', '/train-game/manifest.
   try {
     const t = await br.newTab(BASE); await waitReady(t);
     const before = Object.keys(await cacheInfo(t));
-    opts.swVersion = 'v5';
+    opts.swVersion = 'v6';
     await t.eval(`navigator.serviceWorker.getRegistration().then(r=>r.update())`);
-    let after = []; for (let i = 0; i < 20; i++) { await sleep(500); after = Object.keys(await cacheInfo(t)); if (after.length === 1 && after[0].endsWith('v5')) break; }
+    let after = []; for (let i = 0; i < 20; i++) { await sleep(500); after = Object.keys(await cacheInfo(t)); if (after.length === 1 && after[0].endsWith('v6')) break; }
     const ctl = await t.eval(`navigator.serviceWorker.getRegistration().then(r=>r.active.state)`);
-    rec('4 캐시 버전 교체', before.join() === 'train-game-v4' && after.join() === 'train-game-v5', `전=${before} 후=${after} sw=${ctl}`);
+    rec('4 캐시 버전 교체', before.join() === 'train-game-v5' && after.join() === 'train-game-v6', `전=${before} 후=${after} sw=${ctl}`);
     await t.close();
   } catch (e) { rec('시험 4 실행 오류', false, e.stack); }
   await br.kill(); await srv.close(); rmrf(prof);

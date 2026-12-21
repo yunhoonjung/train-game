@@ -1,6 +1,7 @@
 /* 앱 시작과 화면 전환(TrainApp): 첫 화면(home) <-> 놀이(play). 저장소 열기, 소리 첫 터치, 숨김/닫힘 처리.
    전역: window.TrainApp  공개: goHome()  store(시험용)
-   의존: TrainStore, TrainBoards, TrainHome, TrainPlay, TrainSound
+   의존: TrainStore, TrainBoards, TrainHome, TrainPlay, TrainSound, TrainMissions, TrainMissionUi
+   미션: 첫 화면 미션 버튼 -> 목록(TrainMissionUi.open) -> 미션 놀이(TrainPlay.open의 mission). 별은 meta.mis {번호: 별}에 큰 값만 남긴다.
    저장 칸 읽기 결과가 ok가 아니면(깨짐, 새 버전) 열지 않고 첫 화면에 남는다. 빈 칸이면 8자 판으로 새로 만든다. */
 (function () {
   'use strict';
@@ -45,14 +46,41 @@
     enterPlay(n, work, true);
   }
 
+  // ---- 미션 ----
+  function saveStars(id, stars) {
+    var mis = store.meta().mis || {}, one = {};
+    if ((mis[id] || 0) >= stars) { return; }
+    one[id] = stars;
+    store.setMeta({ mis: one });
+  }
+
+  function openMissionList() {
+    TrainPlay.close();
+    TrainHome.close();
+    TrainMissionUi.open({ progress: store.meta().mis || {}, onChoose: startMission, onHome: goHome });
+  }
+
+  function startMission(id) {
+    var m = TrainMissions.get(id), next = id + 1 <= TrainMissions.count() ? id + 1 : 0;
+    if (!m) { return; }
+    TrainPlay.close();
+    TrainMissionUi.close();
+    TrainPlay.open(null, { store: store, slot: store.meta().cur, onHome: openMissionList, mission: {
+      m: m, onSave: saveStars, onNext: function () { if (next) { startMission(next); } else { openMissionList(); } },
+      onRetry: function () { startMission(id); }, onList: openMissionList
+    } });
+  }
+
   function onChoose(a) {
-    if (a.kind === 'open') { openSlot(a.n); }
+    if (a.kind === 'missions') { openMissionList(); }
+    else if (a.kind === 'open') { openSlot(a.n); }
     else if (a.kind === 'new') { newBoard(a.n, a.boardId); }
   }
 
   function goHome(start) {     // start: 'shelf' | 'newboard' | 생략(첫 화면)
     TrainPlay.close();
-    TrainHome.open(store, onChoose, { missions: false, start: typeof start === 'string' ? start : '' });
+    TrainMissionUi.close();
+    TrainHome.open(store, onChoose, { missions: true, start: typeof start === 'string' ? start : '' });
   }
 
   function askPersist() {     // 처음 한 번만 부른다. 거절돼도 계속한다

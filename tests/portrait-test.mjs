@@ -18,6 +18,8 @@ const AUDIT = `(()=>{var out=[],bad=[],W=innerWidth,H=innerHeight;[].forEach.cal
 const audit = async t => JSON.parse(await t.eval(AUDIT));
 // 겹침: 안내문 사각형과 보이는 버튼 사각형
 const OVERLAP = `(()=>{var b=document.getElementById('ready');var was=b.hidden;b.hidden=false;var a=b.getBoundingClientRect(),hit=[];[].forEach.call(document.querySelectorAll('.hud-b'),function(e){var cs=getComputedStyle(e);if(cs.display==='none'||cs.visibility==='hidden'||+cs.opacity<0.5)return;var r=e.getBoundingClientRect();if(r.left<a.right&&r.right>a.left&&r.top<a.bottom&&r.bottom>a.top)hit.push(e.getAttribute('aria-label'))});b.hidden=was;return JSON.stringify({hit:hit,box:[a.left,a.top,a.right,a.bottom].map(Math.round),W:innerWidth})})()`;
+// 펼친 묶음의 카드(보이는 것)마다 중심점의 맨 위 요소가 자기 자신인지(covered: 가려진 것), 뒤 카드(hud-back)가 보이는지
+const OPEN_CHECK = name => `(()=>{var bb=document.querySelector('.hud-b[aria-label="${name}"]'),cov=[],n=0;[].forEach.call(document.querySelectorAll('.hud-b'),function(e){var cs=getComputedStyle(e);if(e===bb||e.classList.contains('hud-cell')||cs.display==='none'||cs.visibility==='hidden'||+cs.opacity<0.9||!e.hudOpen)return;n++;var r=e.getBoundingClientRect(),top=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);if(!top||!e.contains(top))cov.push(e.getAttribute('aria-label'))});var bk=bb.querySelector('.hud-back');return JSON.stringify({n:n,covered:cov,backs:+getComputedStyle(bk).opacity>0.5?'shown':'hidden'})})()`;
 const cam = async t => JSON.parse(await t.eval(`JSON.stringify(TrainPlay.view.camera())`));
 
 try {
@@ -34,7 +36,12 @@ try {
         await tapHud(t, b); await sleep(700);
         const a = await audit(t);
         rec(`${w}x${h} ${b} 펼침: 카드가 모두 화면 안`, a.bad.length === 0 && a.sx <= 0, JSON.stringify({ n: a.n, bad: a.bad }));
+        const op = JSON.parse(await t.eval(OPEN_CHECK(b)));
+        const c1 = await centerOf(t, `.hud-b[aria-label="${b}"]`), dy = c1.y - c.y, want = c.y < h / 2 ? 1 : -1;
+        rec(`${w}x${h} ${b} 펼침: 펼친 카드가 다른 버튼과 개수 칸 위, 눌린 묶음이 ${want > 0 ? '아래' : '위'}로 8~12px 이동`, op.covered.length === 0 && op.n > 0 && dy * want >= 8 && dy * want <= 12 && Math.abs(c1.x - c.x) < 1, JSON.stringify({ n: op.n, covered: op.covered, dy, backs: op.backs }));
         await tapHud(t, b); await sleep(500);
+        const c2 = await centerOf(t, `.hud-b[aria-label="${b}"]`);
+        rec(`${w}x${h} ${b} 접힘: 원래 자리와 겹침 표시로 복귀`, Math.abs(c2.y - c.y) < 1 && JSON.parse(await t.eval(OPEN_CHECK(b))).backs === 'shown', `dy=${c2.y - c.y}`);
       }
       const ov = JSON.parse(await t.eval(OVERLAP));
       rec(`${w}x${h} 안내문이 메뉴와 겹치지 않음`, ov.hit.length === 0 && ov.box[0] >= 0 && ov.box[2] <= w, JSON.stringify(ov));
@@ -67,6 +74,16 @@ try {
         rec(`${w}x${h} 두 손가락 확대 유지`, (await cam(t))[2] > z0, `z ${z0.toFixed(1)} -> ${(await cam(t))[2].toFixed(1)}`);
       }
       if ((w === 400 && h === 780) || (w === 1280 && h === 800)) { await t.send('Page.reload').catch(() => {}); await sleep(1500); await tap(t, await centerOf(t, '.hm-green')); await sleep(1200); await t.shot(`portrait-${w}x${h}.png`); }
+      // 미션 목록과 미션 화면(1번)
+      if (w < 900 || h < 500) { await tapHud(t, 'workBundle'); await sleep(500); }
+      await tapHud(t, 'home'); await sleep(500);
+      await tap(t, await centerOf(t, '.hm-round')); await sleep(600);
+      const lst = JSON.parse(await t.eval(`(()=>{var W=innerWidth,H=innerHeight,bad=[];[].forEach.call(document.querySelectorAll('.ms-card,.ms-home'),function(e){var r=e.getBoundingClientRect();if(r.left<-0.5||r.top<-0.5||r.right>W+0.5||r.bottom>H+0.5)bad.push(e.className+'['+[r.left,r.top,r.right,r.bottom].map(Math.round)+']')});return JSON.stringify({n:document.querySelectorAll('.ms-card').length,bad:bad,sx:document.documentElement.scrollWidth-W,sy:document.documentElement.scrollHeight-H})})()`));
+      rec(`${w}x${h} 미션 목록: 12칸이 모두 화면 안, 스크롤 없음`, lst.n === 12 && lst.bad.length === 0 && lst.sx <= 0 && lst.sy <= 0, JSON.stringify(lst));
+      await tap(t, await centerOf(t, '.ms-card')); await sleep(1200);
+      const ma = await audit(t);
+      const gl = JSON.parse(await t.eval(`(()=>{var g=document.querySelector('.ms-goals .ms-goal'),b=document.querySelector('.ms-bulb'),W=innerWidth,hit=[];[g,b].forEach(function(q){var a=q.getBoundingClientRect();[].forEach.call(document.querySelectorAll('.hud-b'),function(e){var cs=getComputedStyle(e);if(cs.display==='none'||cs.visibility==='hidden'||+cs.opacity<0.5)return;var r=e.getBoundingClientRect();if(r.left<a.right&&r.right>a.left&&r.top<a.bottom&&r.bottom>a.top)hit.push(e.getAttribute('aria-label'))})});var a=b.getBoundingClientRect();return JSON.stringify({hit:hit,right:Math.round(a.right),W:W})})()`));
+      rec(`${w}x${h} 미션 화면: 버튼이 화면 안, 목표 줄과 전구가 버튼을 가리지 않음`, ma.bad.length === 0 && ma.sx <= 0 && gl.hit.length === 0 && gl.right <= w, JSON.stringify({ bad: ma.bad, gl }));
       rec(`${w}x${h} 콘솔 오류 없음`, t.errors.length === 0, JSON.stringify(t.errors));
     } catch (e) { rec(`${w}x${h} 시험 오류`, false, e.stack.slice(0, 300)); }
     await t.close();

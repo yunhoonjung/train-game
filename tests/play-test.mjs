@@ -218,6 +218,58 @@ try {
   rec('9 콘솔 오류 없음', t.errors.length === 0, JSON.stringify(t.errors));
   await t.close();
 
+  // 분기: 조각 고르기, 놓기, 톡 전환, 지우개는 지우기
+  const t3 = await br.newTab();
+  await openPlay(t3, BASE, 1280, 800);
+  const empty = JSON.parse(await t3.eval(`(()=>{var c=TrainPlay.view.camera(),g=TrainPlay.game,x,y;for(y=Math.floor(c[1])-3;y<Math.floor(c[1])+3;y++)for(x=Math.floor(c[0])+2;x<Math.floor(c[0])+6;x++)if(!g.get(x,y)){var s=TrainPlay.view.toScreen(x+.5,y+.5);if(s.y>200&&s.y<600)return JSON.stringify({x:x,y:y})}return 'null'})()`));
+  await tapHud(t3, 'railBundle'); await sleep(400);
+  await tapHud(t3, 'piece yr'); await sleep(300);
+  const ec = await cellPx(t3, empty.x, empty.y);
+  await tap(t3, ec); await sleep(200);
+  rec('11 분기 조각(yr) 고르고 빈 칸 톡 = 놓임', await t3.eval(`(()=>{var p=TrainPlay.game.get(${empty.x},${empty.y});return !!p&&p.t==='yr'})()`), JSON.stringify(empty));
+  const sw0 = await t3.eval(`TrainPlay.game.switchAt(${empty.x},${empty.y}).state`);
+  await tap(t3, ec); await sleep(200);
+  const sw1 = await t3.eval(`TrainPlay.game.switchAt(${empty.x},${empty.y}).state`);
+  rec('11 분기 칸 톡 = 전환(돌리지 않음)', sw0 !== sw1 && await t3.eval(`TrainPlay.game.get(${empty.x},${empty.y}).t`) === 'yr', sw0 + '->' + sw1);
+  const swSaved = await t3.eval(`JSON.stringify(TrainPlay.game.dump().sw)`);
+  rec('11 dump에 분기 상태가 들어감', swSaved.includes(String(empty.x)), swSaved);
+  await tapHud(t3, 'erase'); await sleep(200);
+  await tap(t3, ec); await sleep(200);
+  rec('11 지우개로 분기 지우기', await t3.eval(`!TrainPlay.game.get(${empty.x},${empty.y})`), '');
+  rec('11 콘솔 오류 없음', t3.errors.length === 0, JSON.stringify(t3.errors));
+  await t3.close();
+
+  // 미션 1번: 목록 -> 시작 -> 정답 두 칸 -> 클리어 창
+  const t4 = await br.newTab();
+  await mobile(t4, 1280, 800, 1);
+  await t4.send('Page.navigate', { url: BASE }); await sleep(1500);
+  const wBefore = await t4.eval(`JSON.stringify(Object.keys(localStorage).filter(function(k){return k.indexOf('tg.w.')===0}).map(function(k){return [k,localStorage.getItem(k)]}))`);
+  await tap(t4, await centerOf(t4, '.hm-round')); await sleep(600);
+  rec('12 미션 버튼 -> 목록 12칸', await t4.eval(`TrainMissionUi.isOpen()&&document.querySelectorAll('.ms-card').length===12`), '');
+  await tap(t4, await centerOf(t4, '.ms-card')); await sleep(1200);
+  rec('12 1번 시작: 놀이 화면, 목표 줄, 보관함/새 판/휴지통 숨김', await t4.eval(`!!TrainPlay.mission&&!!document.querySelector('.ms-goals')&&['gallery','new','clear'].every(function(n){var e=document.querySelector('.hud-b[aria-label="'+n+'"]');return !e||e.style.display==='none'})`), '');
+  await t4.shot('mission-1280x800.png');
+  const c1 = await cellPx(t4, 1, 1);
+  await tapHud(t4, 'erase'); await tap(t4, c1); await sleep(150);
+  rec('12 고정 선로는 지우개로 안 지워짐', await t4.eval(`!!TrainPlay.game.get(1,1)`), '');
+  await tapHud(t4, 'railBundle'); await sleep(400); await tapHud(t4, 'piece straight'); await sleep(300);
+  await tap(t4, await cellPx(t4, 1, 1)); await sleep(150);
+  rec('12 고정 선로는 조각으로 안 바뀜', await t4.eval(`TrainPlay.game.get(1,1).t==='straight'&&TrainPlay.game.get(1,1).r===0`), '');
+  await tap(t4, await cellPx(t4, 3, 1)); await sleep(150);
+  rec('12 정답 한 칸만 놓으면 기차가 출발하지 않음', await t4.eval(`!TrainPlay.game.running`), '');
+  await tap(t4, await cellPx(t4, 4, 1)); await sleep(500);
+  rec('12 정답을 다 놓으면 기차가 저절로 출발', await t4.eval(`TrainPlay.game.running`), '');
+  let cleared = false; for (let i = 0; i < 40 && !cleared; i++) { await sleep(500); cleared = await t4.eval(`!!document.querySelector('.ms-clear')`); }
+  rec('12 도착하면 클리어 창', cleared, '');
+  await sleep(3000);
+  rec('12 별이 저장됨(meta.mis)', await t4.eval(`JSON.stringify(TrainApp.store.meta().mis)`) !== '{}', await t4.eval(`JSON.stringify(TrainApp.store.meta().mis)`));
+  rec('12 미션 중 손님이 저절로 생기지 않음', await t4.eval(`TrainPlay.riders.dump().q.every(function(q){return q.length===0})`), '');
+  rec('12 미션은 작품 칸에 저장하지 않음', await t4.eval(`JSON.stringify(Object.keys(localStorage).filter(function(k){return k.indexOf('tg.w.')===0}).map(function(k){return [k,localStorage.getItem(k)]}))`) === wBefore, '');
+  await tap(t4, await centerOf(t4, '.ms-tolist')); await sleep(600);
+  rec('12 목록 버튼 -> 별 표시된 목록', await t4.eval(`TrainMissionUi.isOpen()&&document.querySelectorAll('.ms-star').length>0`), '');
+  rec('12 콘솔 오류 없음', t4.errors.length === 0, JSON.stringify(t4.errors));
+  await t4.close();
+
   // 작은 화면 스크린샷
   const t2 = await br.newTab();
   await openPlay(t2, BASE, 700, 280);

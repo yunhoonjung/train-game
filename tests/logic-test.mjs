@@ -215,7 +215,9 @@ test('무작위 조작 20000번: 오류 없음, 기차는 늘 선로 위, 결과
         assert.equal(tr.on, n > 0);
         if (tr.on) {
           const pc = g.get(tr.x, tr.y); assert.ok(pc);
-          assert.ok(links(g)[tr.x + ',' + tr.y].split(',').includes([tr.a, tr.b].sort().join('')));
+          const sw = g.shape.pieces[pc.t].sw, own = links(g)[tr.x + ',' + tr.y].split(',');   // 분기는 어느 상태의 길이든 가능
+          if (sw) for (const st of sw.states) for (const l of st) own.push(l.map(d => (d + pc.r) % 4).sort().join(''));
+          assert.ok(own.includes([tr.a, tr.b].sort().join('')));
           const p = g.pose(0); assert.ok(p.x >= 0 && p.x <= 12 && p.y >= 0 && p.y <= 7 && isFinite(p.angle));
         }
       }
@@ -569,6 +571,128 @@ test('개수: 판 크기 128x128에서도 긋기가 느려지지 않음', () => 
   for (let i = 0; i < 200; i++) { draw(g, [[0, i % 100], [60, i % 100]]); g.undo(); }
   assert.ok(Date.now() - t0 < 1500, String(Date.now() - t0)); assert.equal(bud(g).rail, 30);
   draw(g, [[0, 0], [127, 0]]); assert.equal(bud(g).rail, 0); assert.equal(Object.keys(links(g)).length, 30);
+});
+
+// ---- 분기(묶음 K, SPEC 8) ----
+const UNIT = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+// 가운데 (6,3)에 분기 조각, 네 변마다 길이 3의 직선 팔(조각이 쓰는 변만). 팔 끝은 막다른 길
+function swBoard(type, r, opt = {}) {
+  const g = make(), sd = L.SHAPES.square.pieces[type];
+  g.place(6, 3, type, r);
+  const sides = new Set(); for (const l of sd.links) for (const d of l) sides.add((d + r) % 4);
+  for (const d of sides) for (let k = 1; k <= 3; k++) g.place(6 + UNIT[d][0] * k, 3 + UNIT[d][1] * k, 'straight', d % 2 ? 0 : 1);
+  return { g, sides: [...sides] };
+}
+// SPEC 8-1 표(손으로 옮김): 상태별 열린 길(r0). 규칙 구현과 따로 쓴 기댓값
+const SPEC81 = { yl: [[[2, 0]], [[2, 3]]], yr: [[[2, 0]], [[2, 1]]], yt: [[[2, 3]], [[2, 1]]], cross: [[[1, 3], [0, 2]], [[0, 1], [2, 3]]] };
+const STEM = { yl: 2, yr: 2, yt: 2 };
+// 변 e로 들어오면 나갈 변과 그 뒤 상태(SPEC 8-3)
+function expectExit(type, r, state, e) {
+  const rot = d => (d + r) % 4, open = SPEC81[type][state].map(l => l.map(rot));
+  const find = (ls, f) => { for (const l of ls) { if (l[0] === f) return l[1]; if (l[1] === f) return l[0]; } return -1; };
+  if (type === 'cross') return { out: find(open, e), state };
+  if (e === rot(STEM[type])) return { out: find(open, e), state };
+  const wantState = SPEC81[type].findIndex(ls => find(ls.map(l => l.map(rot)), e) >= 0);
+  return { out: rot(STEM[type]), state: wantState };
+}
+// 변 e 쪽 팔의 둘째 칸에서 가운데로 달려, 처음 막다른 길에서 돌아선 팔(변 번호)과 이벤트를 돌려준다
+function shoot(g, e) {
+  g.takeEvents(); g.startTrain(6 + UNIT[e][0] * 2, 3 + UNIT[e][1] * 2, e);
+  let out = -1; const evs = [];
+  for (let i = 0; i < 1200 && out < 0; i++) {
+    g.update(1 / 60);
+    for (const ev of g.takeEvents()) { evs.push(ev); if (ev.type === 'reverse' && ev.cause === 'end') out = UNIT.findIndex(u => u[0] === Math.sign(ev.x - 6) && u[1] === Math.sign(ev.y - 3)); }
+  }
+  return { out, evs };
+}
+test('분기 4종 x 회전 4 x 상태 2 x 들어오는 변: 8-3 표와 같은 길로 간다(양쪽 방향)', () => {
+  for (const type of ['yl', 'yr', 'yt', 'cross']) for (let r = 0; r < 4; r++) {
+    const rr = type === 'cross' ? 0 : r;
+    for (let state = 0; state < 2; state++) {
+      const { g, sides } = swBoard(type, rr);
+      if (state) assert.equal(g.toggleSwitch(6, 3), 'now');
+      assert.equal(g.switchAt(6, 3).state, state);
+      for (const e of sides) {
+        const g2 = swBoard(type, rr).g; if (state) g2.toggleSwitch(6, 3);
+        const want = expectExit(type, rr, state, e), res = shoot(g2, e);
+        assert.equal(res.out, want.out, `${type} r${rr} 상태${state} 들어옴${e}`);
+        assert.equal(g2.switchAt(6, 3).state, want.state, `${type} r${rr} 상태${state} 들어옴${e} 뒤 상태`);
+      }
+    }
+  }
+});
+test('분기: 닫힌 가지로 들어오면 멈추지 않고 열리며 switch 이벤트 {x,y,state}', () => {
+  const { g } = swBoard('yr', 0);   // 줄기 아래, 열린 길 위, 닫힌 가지 오른쪽(1)
+  const res = shoot(g, 1);
+  assert.equal(res.out, 2);
+  const ev = res.evs.find(e => e.type === 'switch'); assert.deepEqual({ x: ev.x, y: ev.y, state: ev.state }, { x: 6, y: 3, state: 1 });
+  assert.equal(res.evs.filter(e => e.type === 'reverse').length >= 1, true);
+});
+test('분기: 차량이 걸친 동안 톡은 예약, 다시 톡은 취소, 나가면 바뀜. 지나온 길은 안 바뀐다', () => {
+  const { g } = swBoard('yr', 0); g.takeEvents(); g.startTrain(6, 5, 2 ^ 2); // 줄기 쪽 팔에서 가운데로(변 2로 들어옴: 아래쪽 이웃에서 옴)
+  g.startTrain(6, 5, 2);
+  let t = 0; while (!g.switchAt(6, 3).locked && t++ < 600) g.update(1 / 60);
+  assert.ok(g.switchAt(6, 3).locked);
+  assert.equal(g.toggleSwitch(6, 3), 'reserved'); assert.equal(g.switchAt(6, 3).state, 0); assert.equal(g.switchAt(6, 3).pending, true);
+  assert.equal(g.toggleSwitch(6, 3), 'cancelled'); assert.equal(g.toggleSwitch(6, 3), 'reserved');
+  let sawSwitch = null;
+  for (let i = 0; i < 300 && !sawSwitch; i++) { g.update(1 / 60); sawSwitch = g.takeEvents().find(e => e.type === 'switch'); if (!sawSwitch) assert.ok(g.switchAt(6, 3).locked || g.switchAt(6, 3).state === 1); }
+  assert.ok(sawSwitch && sawSwitch.state === 1); assert.equal(g.switchAt(6, 3).locked, false);
+  assert.equal(g.toggleSwitch(0, 0), false);
+});
+test('분기: 무작위 전환 1000번 중에도 차량이 선로에서 안 벗어나고 튀지 않는다(여러 대 포함)', () => {
+  for (const type of ['yl', 'yr', 'yt', 'cross']) {
+    const { g } = swBoard(type, 0); let s = 7; const rnd = m => { s = (Math.imul(s, 1103515245) + 12345) >>> 0; return (s >>> 8) % m; };
+    g.setSpeed(2.6); g.startTrain(6, 5, 2); if (type !== 'cross') g.startTrain(6, 1, 0); else g.startTrain(3, 3, 3);
+    let jumps = 0, prev = [0, 1].map(i => g.pose(i));
+    for (let i = 0; i < 1000; i++) {
+      if (i % 3 === 0) g.toggleSwitch(6, 3);
+      g.update(1 / 60); jumps += g.takeEvents().filter(e => e.type === 'jump').length;
+      g.trains.forEach((tr, k) => {
+        for (const v of g.poses(k)) if (v.shown) assert.ok(g.get(Math.floor(v.x), Math.floor(v.y)), `${type} 차량이 선로 밖 ${v.x},${v.y}`);
+        const p = g.pose(k); assert.ok(Math.hypot(p.x - prev[k].x, p.y - prev[k].y) < 0.1); prev[k] = p;
+      });
+    }
+    assert.equal(jumps, 0, type);
+  }
+});
+test('자동 분기: 줄기로 들어온 기차가 나가면 번갈아 바뀌고, 가지로 들어온 기차는 번갈아 바꾸지 않는다', () => {
+  const { g } = swBoard('yr', 0); assert.equal(g.setAuto(6, 3, true), true); assert.equal(g.setAuto(6, 3, true), false);
+  const r1 = shoot(g, 2); assert.equal(r1.out, 0);   // 처음 열린 길(위)로 나감
+  assert.equal(g.switchAt(6, 3).state, 1, '줄기로 들어온 기차가 나간 뒤 다음 길로');
+  const g2 = swBoard('yr', 0).g; g2.setAuto(6, 3, true); const r2 = shoot(g2, 0);   // 열린 가지(위)로 들어옴 → 줄기로 나감
+  assert.equal(r2.out, 2); assert.equal(g2.switchAt(6, 3).state, 0);
+  assert.equal(r2.evs.some(e => e.type === 'switch'), false);
+  assert.equal(g2.setAuto(0, 0, true), false); assert.equal(swBoard('cross', 0).g.setAuto(6, 3, true), false);
+  g.toggleSwitch(6, 3); assert.equal(g.switchAt(6, 3).state, 0);   // 톡으로 다음 길 바꾸기
+});
+test('분기: dump/load 왕복, 이상한 sw는 그것만 버린다', () => {
+  const { g } = swBoard('yt', 1); g.toggleSwitch(6, 3); g.setAuto(6, 3, true);
+  g.place(1, 1, 'cross', 0); g.toggleSwitch(1, 1);
+  const d = JSON.parse(JSON.stringify(g.dump())); assert.deepEqual(d.sw, [[1, 1, 1], [6, 3, 1, 1]]);
+  const h = make(); assert.equal(h.load(d, { fixed: false }), 0);
+  assert.deepEqual(h.dump(), g.dump()); assert.deepEqual(h.switchAt(6, 3), { state: 1, auto: true, pending: false, locked: false });
+  const bad = JSON.parse(JSON.stringify(d)); bad.sw.push([6, 3, 0], [0, 0, 1], [1, 1, 5], 'x', [1, 1]);
+  assert.equal(make().load(bad), 5); assert.equal(make().load({ p: d.p, sw: 7 }), 0);
+  const old = make(); assert.equal(old.load({ p: d.p, st: [], tr: [] }), 0); assert.equal(old.switchAt(6, 3).state, 0);   // sw 없는 옛 저장
+  const cr = make(); cr.load({ p: [1, 1, 4, 0], sw: [[1, 1, 1, 1]] }); assert.equal(cr.switchAt(1, 1).auto, false);
+});
+test('분기: 개수 rail 1을 쓰고 되돌리면 돌려준다, 지웠다 되돌리면 상태도 돌아온다, 전환은 되돌리기에 안 들어감', () => {
+  const g = make(); g.setBudget({ rail: 5, obj: 0 });
+  assert.equal(g.place(3, 3, 'yl', 0), true); assert.equal(bud(g).rail, 4);
+  g.toggleSwitch(3, 3); assert.equal(bud(g).rail, 4); assert.equal(g.canUndo(), true);
+  g.erase(3, 3); assert.equal(bud(g).rail, 5); g.undo(); assert.equal(bud(g).rail, 4); assert.equal(g.switchAt(3, 3).state, 1);
+  g.undo(); assert.equal(bud(g).rail, 5); assert.equal(g.switchAt(3, 3), null);
+  g.place(3, 3, 'yl', 0); g.rotate(3, 3); assert.equal(g.switchAt(3, 3).state, 0);
+  g.toggleSwitch(3, 3); g.rotate(3, 3); assert.equal(g.switchAt(3, 3).state, 1);   // 돌려도 상태 유지
+});
+test('분기: 128x128에서 분기 500개 전환과 주행이 느려지지 않는다', () => {
+  const g = make({ w: 128, h: 128 }); let n = 0;
+  for (let i = 0; i < 500; i++) g.place((i % 25) * 5, Math.floor(i / 25) * 5, ['yl', 'yr', 'yt', 'cross'][i % 4], i % 4);
+  g.startTrain(0, 0); g.setSpeed(2.6); const t0 = Date.now();
+  for (let i = 0; i < 1000; i++) { g.toggleSwitch((i % 25) * 5, (Math.floor(i / 25) % 20) * 5); g.update(1 / 60); g.takeEvents(); n++; }
+  assert.ok(Date.now() - t0 < 1000, String(Date.now() - t0));
+  assert.equal(g.dump().sw.length, 500);
 });
 
 console.log(failed ? failed + '개 실패' : '모두 통과');
