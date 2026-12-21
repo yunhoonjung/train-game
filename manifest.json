@@ -1,6 +1,6 @@
 {
-  "name": "기차 게임",
-  "short_name": "기차",
+  "name": "기찻길 공작소",
+  "short_name": "기찻길",
   "start_url": "./index.html",
   "scope": "./",
   "display": "fullscreen",

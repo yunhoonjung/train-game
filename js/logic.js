@@ -1,57 +1,77 @@
-/* 선로와 기차 규칙. 화면(DOM, 캔버스)을 쓰지 않는다. 브라우저는 window.TrainLogic, Node는 require.
+/* 선로, 긋기, 되돌리기, 역, 기차 주행 규칙(SPEC 2-4, 2-5, 5-1~5-4, 7-2). 화면(DOM, 캔버스)을 쓰지 않는다.
+   전역: window.TrainLogic (Node는 require)
+   의존: TrainGrid(js/grid.js, 놓인 조각만 담는 판)
 
-좌표: 칸 1개 = 1. 왼쪽 위가 (0,0), 칸 (x,y)의 가운데는 (x+0.5, y+0.5). 화면 쪽은 칸 크기만 곱하거나 나눈다.
-방향(4각): 0 위, 1 오른쪽, 2 아래, 3 왼쪽. 조각: {t: 종류, r: 시계 방향 회전 수}. 읽기만 하고 직접 고치지 않는다.
+   단위: 칸(칸 1개 = 1, 칸 (x,y)의 가운데 = (x+0.5, y+0.5)), 시간은 초, 속도는 초당 칸. px와 ms는 없다.
+   방향(4각): 0 위, 1 오른쪽, 2 아래, 3 왼쪽. 조각: {t: 종류 이름, r: 시계 방향 회전 수}(역은 i 그림표, n 이름도).
+   조각 객체는 읽기만 한다(되돌리기가 옛 객체를 그대로 다시 넣는다).
 
-  var g = TrainLogic.createGame({ w: 12, h: 7 });      // speed: 초당 칸 수(기본 1.5)
-  // 선 긋기와 지우개: 손가락 위치를 그대로 넘긴다. 건너뛴 칸과 되짚기는 알아서 처리한다.
-  g.strokeStart(px, py, 'draw');   // 또는 'erase'. 판 밖이거나 이미 긋는 중이면 false
-  g.strokeTo(px, py);              // 바뀌었으면 true. 긋는 중에도 g에 바로 반영된다
-  g.strokeEnd();                   // 되돌리기 한 번 분량으로 확정. 터치 취소는 g.strokeCancel()
-  // 조각 놓기: 종류는 g.shape.pieces의 이름(straight, curve, station, tunnel, cross)
-  g.place(x, y, 'curve');          // 회전 생략: 이웃과 가장 잘 이어지는 방향. 있던 조각은 바꾼다
-  g.rotate(x, y);  g.erase(x, y);  g.clear();  g.undo();  g.canUndo();
-  // 기차
-  g.startTrain();                  // 달리기 시작. startTrain(x, y)면 그 칸에서 가까운 선로에 올린다. 선로가 없으면 false
-  g.stopTrain();                   // 그 자리에 멈춤. 상태는 g.running
-  g.update(dt);                    // dt는 초. 움직였으면 true
-  g.pose(0);                       // {x, y, angle, backward} 또는 null(선로 없음)
-                                   // angle: 달리는 방향(라디안, 0 = 오른쪽, 시계 방향). backward면 angle + PI로 그리면 후진처럼 보인다
-  g.takeEvents();                  // [{type: 'reverse' 또는 'jump', train, x, y}] (소리, 효과용)
-  // 그리기
-  g.version;                       // 선로가 바뀔 때마다 커진다. 같으면 선로를 다시 그리지 않아도 된다
-  g.eachPiece(function (x, y, piece, links) {  // links: [[변, 변], ...]
-    // 보통 1개. 교차(piece.t가 'cross')만 2개: [[1, 3], [0, 2]] (가로, 세로). links를 모두 돌며 그린다
-    var k = g.geometry(links[i][0], links[i][1]);  // 칸 가운데 기준 선 모양. 교차도 길마다 직선 하나
-    // k.arc가 false: (k.x0,k.y0)에서 (k.x1,k.y1)까지 직선
-    // k.arc가 true: ctx.arc(k.cx, k.cy, k.r, k.start, k.end, k.ccw)
-  });
-*/
+   모듈 함수:
+     createGame(opt)          opt {w, h 칸, speed 초당 칸(기본 1.5), shape 'square'} → game
+     SHAPES, linkGeometry(shape, a, b), pointAt(geometry, f 0~1)   그리기용 길 모양
+     makeRng(seed)            seed 정수 → function() 0 이상 1 미만(같은 seed = 같은 수열)
+   game 공개 함수:
+     선로 편집(되돌리기 한 번 = 이벤트 edit 하나)
+       strokeStart(px, py, 'draw'|'erase')  px, py 칸(소수). 판 밖이거나 긋는 중이면 false
+       strokeTo(px, py) → 판이 바뀌었으면 true.  strokeEnd() → 확정했으면 true.  strokeCancel() → 되돌렸으면 true
+       stroking() → 긋는 중이면 true(이때는 저장하지 않는다)
+       place(x, y, type, r?)    r 생략: 이웃과 가장 잘 이어지는 방향. tapPiece(x, y, type): 같으면 돌리고, 다르면 바꾸고, 비면 놓음(2-4)
+       rotate(x, y), erase(x, y), clear(), undo(), canUndo(), setStation(x, y, {i 0~11, n 이름}) → 바뀌었으면 true
+     읽기
+       get(x, y) → 조각 또는 null. connected(x, y, d) → 변 d가 이웃과 이어졌나. geometry(a, b) → 칸 가운데 기준 길 모양
+       eachPiece(fn(x, y, piece, links)), eachIn(x0, y0, x1, y1, fn)  칸 번호 오름차순. links: [[변, 변], ...]
+       component(x, y) → 이어진 덩어리 번호(편집 뒤 처음 물을 때 다시 셈) 또는 -1. stations() → [{x, y, i, n}]
+       version(선로가 바뀌면 커짐), dirty() → 지난번 이후 바뀐 칸 사각형 {x0, y0, x1, y1}(끝 포함) 또는 null
+     기차
+       startTrain(x?, y?, from?) → 선로가 없으면 false. 칸 (x,y)에 변 from으로 들어온 방향으로 올린다(from 생략: 이어진 쪽)
+       stopTrain(). running(사용자가 누른 출발/멈춤 상태)
+       update(dt 초) → 움직였거나 정차 시간이 흘렀으면 true. 한 번에 최대 0.1초만 진행한다
+       pose(i) → {x, y, angle 달리는 방향 라디안, backward 미는 중} 또는 null. 기관차가 숨었으면 맨 앞 차량
+       poses(i) → [{x, y, angle 기관차가 향한 쪽, kind 'engine'|'car1'|'car2', shown}] 또는 []
+       setSpeed(v 초당 칸), reverse(i), hold(i, 초 남은 정차 시간, 0이면 바로 출발), setKind(i, 'steam'|'diesel'|'fast')
+     이벤트와 저장
+       takeEvents() → 이벤트 배열(최대 32, ARCHITECTURE 4-1: reverse, jump, enter, loop, arrive, depart, cars, lay, edit, joined)
+       dump() → {p, st, sw, tr}(SPEC 7-2 형식). load(obj) → 버린 항목 수, obj가 이상하면 -1(판은 그대로)
+   상태: 판(grid), 되돌리기(바뀐 칸 목록 50개), 긋기(처음 건드린 칸의 원래 값), 기차, 덩어리 번호, 이벤트 대기열 */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) { module.exports = factory(); }
-  else { root.TrainLogic = factory(); }
-})(this, function () {
+  if (typeof module === 'object' && module.exports) { module.exports = factory(require('./grid.js')); }
+  else { root.TrainLogic = factory(root.TrainGrid); }
+})(this, function (TrainGrid) {
   'use strict';
 
+  // ---- 기준값 ----
   var EPS = 1e-9;
-  var MAX_DT = 0.1;       // 초. 앱이 멈췄다 돌아와도 기차가 튀지 않게 한다
+  var MAX_DT = 0.1;          // 초. 앱이 멈췄다 돌아와도 기차가 튀지 않게 한 번에 이만큼만
   var MAX_UNDO = 50;
   var MAX_EVENTS = 32;
-  var END_INSET = 0.25;   // 막다른 선로에서 끝보다 조금 앞에서 되돌아간다(칸)
-  var STROKE_MARGIN = 0.12; // 칸 경계를 이만큼 넘어야 다음 칸으로 본다(손 떨림)
+  var MAX_TRAINS = 3;
+  var STROKE_MARGIN = 0.12;  // 칸 경계를 이만큼 넘어야 다음 칸으로 본다(손 떨림)
+  var CAR_GAP = 0.78;        // 차량 중심 사이(칸)
+  var END_GAP = 0.42;        // 막다른 길: 맨 앞 차량 중심이 선로 끝에서 이만큼에 서면 되돌아섬(칸)
+  var END_WAIT_S = 0.3;      // 막다른 길에서 서 있는 시간
+  var STATION_WAIT_S = 0.8;  // 역 정차 기본(태울 것이 있으면 손님 모듈이 hold로 늘림)
+  var RESTOP_DIST = 1;       // 출발 뒤 이만큼 가야 같은 역에 다시 선다(칸)
+  var START_S = 0.5, BRAKE_S = 0.4, TURN_S = 0.3, SPEED_CHANGE_S = 0.5;  // 가속, 멈춤, 방향 전환 감속, 속도 바꿈(초)
+  var CARS_BY_LEN = [[3.4, 2], [2.4, 1], [0, 0]];  // 이어진 길 길이(칸) 이상 → 보이는 객차 수
+  var BOUNCE_LEN = 1.3;      // 이보다 짧은 길은 제자리에서 들썩임
+  var SPEEDS = [1.5, 2.6];   // 저장 sp 0 거북이, 1 토끼(초당 칸)
+  var KINDS = ['steam', 'diesel', 'fast'];
+  var VEHICLES = ['engine', 'car1', 'car2'];
+  var ICON_COUNT = 12, NAME_MAX = 12;
 
-  /* 타일 모양. 6각은 여기에 같은 항목을 가진 자료를 더하면 된다.
-     units: 방향별 단위 벡터(시계 방향 순서), byTurn: 두 변의 간격별 기본 조각 */
+  /* 타일 모양과 조각 표. 조각을 더할 때는 pieces에 한 줄(links, 저장 번호 no)을 더한다.
+     no는 저장 형식(SPEC 7-2)의 번호라 바꾸거나 다시 쓰지 않는다. onStraight: 직선 자리에만 놓는 조각(2-4).
+     6각은 같은 항목을 가진 자료를 SHAPES에 더하면 된다. */
   var SHAPES = {
     square: {
       n: 4,
       units: [[0, -1], [1, 0], [0, 1], [-1, 0]],
       pieces: {
-        straight: { links: [[1, 3]] },
-        curve: { links: [[0, 1]] },
-        station: { links: [[1, 3]] },
-        tunnel: { links: [[1, 3]] },
-        cross: { links: [[1, 3], [0, 2]] }
+        straight: { links: [[1, 3]], no: 0 },
+        curve: { links: [[0, 1]], no: 1 },
+        station: { links: [[1, 3]], no: 2, onStraight: true, station: true },
+        tunnel: { links: [[1, 3]], no: 3, onStraight: true },
+        cross: { links: [[1, 3], [0, 2]], no: 4 }
       },
       cross: 'cross',     // 직선끼리 가로지를 때 쓰는 조각
       byTurn: { 1: 'curve', 2: 'straight' },
@@ -76,8 +96,15 @@
 
   function has(obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); }
   function isNum(v) { return typeof v === 'number' && isFinite(v); }
+  function isInt(v) { return isNum(v) && Math.floor(v) === v; }
+  function isArray(v) { return Object.prototype.toString.call(v) === '[object Array]'; }
+  function byNumber(a, b) { return a - b; }
   function sameCell(a, b) { return a.x === b.x && a.y === b.y; }
   function sameLink(l, a, b) { return (l[0] === a && l[1] === b) || (l[0] === b && l[1] === a); }
+  function samePiece(a, b) {
+    if (a === b) { return true; }
+    return !!(a && b && a.t === b.t && a.r === b.r && a.i === b.i && a.n === b.n);
+  }
 
   function pieceLinks(shape, piece) {
     return shape.pieces[piece.t].links.map(function (l) {
@@ -99,7 +126,8 @@
     return r;
   }
 
-  // 변 a에서 변 b로 가는 길. 칸 가운데가 (0,0)
+  /* 변 a에서 변 b로 가는 길의 모양. 칸 가운데가 (0,0).
+     반환: arc false면 (x0,y0)→(x1,y1) 직선, true면 원호(cx, cy, r, start, end, ccw). len 길이(칸), heading 시작 방향(라디안) */
   function linkGeometry(shape, a, b) {
     var ua = shape.units[a], ub = shape.units[b];
     var g = {
@@ -122,7 +150,7 @@
     return g;
   }
 
-  // 길 위의 비율 f(0~1) 지점
+  /* 길 위의 비율 f(0~1) 지점. 반환 {x, y 칸 가운데 기준, angle a→b 방향 라디안} */
   function pointAt(g, f) {
     if (!g.arc) {
       return { x: g.x0 + (g.x1 - g.x0) * f, y: g.y0 + (g.y1 - g.y0) * f, angle: g.heading };
@@ -134,36 +162,59 @@
     };
   }
 
+  /* 시드 난수(Park-Miller). seed 정수 → function() 0 이상 1 미만. 왜: Math.random은 재현이 안 된다 */
+  function makeRng(seed) {
+    var M = 2147483647;
+    var s = Math.floor(Math.abs(isNum(seed) ? seed : 1)) % M;
+    if (s === 0) { s = 1; }
+    return function () {
+      s = (s * 16807) % M;
+      return (s - 1) / (M - 1);
+    };
+  }
+
+  /* 판 하나와 그 위의 기차. opt {w, h 칸, speed 초당 칸, shape}. 반환: game(맨 위 주석의 공개 함수) */
   function createGame(opts) {
     opts = opts || {};
     var shape = SHAPES[opts.shape || 'square'];
     if (!shape) { throw new Error('unknown shape'); }
     var n = shape.n;
     var w = opts.w || 12, h = opts.h || 7;
-    var cells = [];
-    var history = [];
+    var grid = TrainGrid.create(w, h);
+    var history = [];         // [{kind, list: [[칸 번호, 전, 후], ...]}]
+    var change = null;        // 편집 중: 칸 번호 → 처음 값
+    var stroke = null;        // {mode, saved: 칸 번호 → 처음 값, path, last}
+    var stationKeys = {};     // 역이 있는 칸 번호
+    var comp = {}, compNext = 0, compDirty = true;   // 칸 번호 → 덩어리 번호
+    var dirtyBox = null;
     var events = [];
-    var stroke = null;      // {mode, base, path, last}
-    var lastStart = null;   // 마지막으로 그은 선의 첫 칸
+    var lastStart = null;     // 마지막으로 그은 선의 첫 칸
     var geo = [];
-    var i, j;
-    for (i = 0; i < w * h; i++) { cells.push(null); }
+    var byNo = {};
+    var i, j, name;
     for (i = 0; i < n; i++) {
       geo.push([]);
       for (j = 0; j < n; j++) { geo[i].push(i === j ? null : linkGeometry(shape, i, j)); }
     }
+    for (name in shape.pieces) { if (has(shape.pieces, name)) { byNo[shape.pieces[name].no] = name; } }
 
     var game = {
       shape: shape, w: w, h: h, version: 0, running: false, trains: [],
-      speed: opts.speed || 1.5
+      speed: opts.speed || SPEEDS[0]
     };
 
-    // ---- 판과 연결 ----
-    function inside(x, y) {
-      return x >= 0 && y >= 0 && x < w && y < h && Math.floor(x) === x && Math.floor(y) === y;
+    function emit(ev) {
+      events.push(ev);
+      if (events.length > MAX_EVENTS) { events.shift(); }
     }
-    function get(x, y) { return inside(x, y) ? cells[y * w + x] : null; }
-    function put(c, piece) { cells[c.y * w + c.x] = piece; }
+
+    // ---- 판과 연결 ----
+    function inside(x, y) { return grid.inside(x, y); }
+    function get(x, y) { return grid.get(x, y); }
+    function keyX(key) { return key % w; }
+    function keyY(key) { return (key - key % w) / w; }
+    function atKey(key) { return grid.get(keyX(key), keyY(key)); }
+    function isStation(p) { return !!(p && shape.pieces[p.t].station); }
     function opp(d) { return (d + n / 2) % n; }
     function exitFor(x, y, from) {      // 변 from으로 들어가면 나오는 변, 없으면 -1
       var p = get(x, y), k, links;
@@ -190,28 +241,76 @@
       for (d = 0; d < n; d++) { if (sameCell(shape.neighbor(a.x, a.y, d), b)) { return d; } }
       return -1;
     }
+    function markDirty(x, y) {
+      if (!dirtyBox) { dirtyBox = { x0: x, y0: y, x1: x, y1: y }; return; }
+      dirtyBox.x0 = Math.min(dirtyBox.x0, x); dirtyBox.y0 = Math.min(dirtyBox.y0, y);
+      dirtyBox.x1 = Math.max(dirtyBox.x1, x); dirtyBox.y1 = Math.max(dirtyBox.y1, y);
+    }
+    // 역에 처음 쓸 그림표: 가장 적게 쓰인 번호
+    function freeIcon() {
+      var used = [], k, best = 0, p;
+      for (k = 0; k < ICON_COUNT; k++) { used.push(0); }
+      for (k in stationKeys) {
+        if (has(stationKeys, k)) { p = atKey(+k); used[p.i] = (used[p.i] || 0) + 1; }
+      }
+      for (k = 1; k < ICON_COUNT; k++) { if (used[k] < used[best]) { best = k; } }
+      return best;
+    }
+    // 새 조각. 역이 역으로 바뀌면 그림표와 이름을 이어받는다
+    function makePiece(type, r, old) {
+      var p = { t: type, r: r };
+      if (shape.pieces[type].station) {
+        p.i = isStation(old) ? old.i : freeIcon();
+        p.n = isStation(old) ? old.n : '';
+      }
+      return p;
+    }
+
+    /* 모든 판 쓰기는 여기로. 왜: 되돌리기와 긋기가 "처음 건드린 칸의 원래 값"만 기억하게 하려고 */
+    function put(x, y, piece) {
+      var key = y * w + x, prev = grid.set(x, y, piece || null);
+      if (change && !has(change, key)) { change[key] = prev; }
+      if (stroke && !has(stroke.saved, key)) { stroke.saved[key] = prev; }
+      if (isStation(piece)) { stationKeys[key] = true; } else { delete stationKeys[key]; }
+      markDirty(x, y);
+    }
+    function putAt(c, piece) { put(c.x, c.y, piece); }
 
     // ---- 변경 기록 ----
-    function sameCells(a, b) {
-      var k;
-      for (k = 0; k < a.length; k++) {
-        if (a[k] === b[k]) { continue; }
-        if (!a[k] || !b[k] || a[k].t !== b[k].t || a[k].r !== b[k].r) { return false; }
+    // 처음 값 목록 → 실제로 달라진 칸만 [칸 번호, 전, 후]
+    function diffList(saved) {
+      var keys = [], list = [], k, now;
+      for (k in saved) { if (has(saved, k)) { keys.push(+k); } }
+      keys.sort(byNumber);
+      for (k = 0; k < keys.length; k++) {
+        now = atKey(keys[k]);
+        if (!samePiece(saved[keys[k]], now)) { list.push([keys[k], saved[keys[k]], now]); }
       }
-      return true;
+      return list;
     }
-    function touched() { game.version++; game.trains.forEach(syncTrain); }
-    function remember(before) {
-      history.push(before);
+    function touched() {
+      game.version++;
+      compDirty = true;
+      if (!stroke) { game.trains.forEach(syncTrain); }
+    }
+    function clearLoops() { game.trains.forEach(function (tr) { tr.loop = {}; }); }
+    // 되돌리기 한 번 분량을 확정한다
+    function commit(kind, list) {
+      history.push({ kind: kind, list: list });
       if (history.length > MAX_UNDO) { history.shift(); }
-    }
-    function edit(fn) {                 // 한 번에 되돌릴 변경 하나
-      game.strokeEnd();
-      var before = cells.slice();
-      fn();
-      if (sameCells(before, cells)) { return false; }
-      remember(before);
       touched();
+      clearLoops();
+      emit({ type: 'edit', kind: kind, x: keyX(list[0][0]), y: keyY(list[0][0]) });
+    }
+    function edit(kind, fn) {
+      var list;
+      game.strokeEnd();
+      change = {};
+      fn();
+      list = diffList(change);
+      change = null;
+      if (!list.length) { return false; }
+      commit(kind, list);
       return true;
     }
 
@@ -225,14 +324,14 @@
       var k, r, links;
       if (exitFor(c.x, c.y, a) === b) { return; }
       if (through && old && old.t === shape.byTurn[n / 2] && turn === n / 2) {
-        put(c, { t: shape.cross, r: 0 });
+        putAt(c, makePiece(shape.cross, 0, old));
         return;
       }
       for (k = 0; k < types.length; k++) {
         for (r = 0; r < n; r++) {
           links = pieceLinks(shape, { t: types[k], r: r });
           if (links.length === 1 && sameLink(links[0], a, b)) {
-            put(c, { t: types[k], r: r });
+            putAt(c, makePiece(types[k], r, old));
             return;
           }
         }
@@ -269,24 +368,38 @@
       joinEnd(path[0], d0);
       joinEnd(path[last], d1);
     }
+    // 긋기 시작 전 그 칸의 값
+    function origAt(c) {
+      var key = c.y * w + c.x;
+      return has(stroke.saved, key) ? stroke.saved[key] : get(c.x, c.y);
+    }
+    /* 건드린 칸을 원래 값으로 되돌리고 지금 길을 다시 깐다. 비용 = 건드린 칸 + 길 길이(판 크기와 무관) */
     function rebuild() {
-      var before = cells;
-      cells = stroke.base.slice();
+      var saved = stroke.saved, before = {}, k, changed = false;
+      for (k in saved) { if (has(saved, k)) { before[k] = atKey(+k); } }
+      for (k in before) { if (has(before, k)) { put(keyX(+k), keyY(+k), saved[k]); } }
       if (stroke.mode === 'erase') {
-        stroke.path.forEach(function (c) { put(c, null); });
+        stroke.path.forEach(function (c) { putAt(c, null); });
       } else {
         layPath(stroke.path);
       }
-      if (sameCells(before, cells)) { return false; }
-      touched();
-      return true;
+      for (k in saved) {
+        if (has(saved, k) && !samePiece(has(before, k) ? before[k] : saved[k], atKey(+k))) { changed = true; break; }
+      }
+      if (changed) { touched(); }
+      return changed;
+    }
+    function lay(c, step) {
+      if (stroke.mode === 'draw') { emit({ type: 'lay', x: c.x, y: c.y, step: step }); }
     }
     function pushCell(c) {
       var path = stroke.path;
       if (stroke.mode === 'draw' && path.length > 1 && sameCell(path[path.length - 2], c)) {
         path.pop();                     // 되짚으면 그은 만큼 물린다
+        lay(c, -1);
       } else {
         path.push(c);
+        lay(c, 1);
       }
     }
     // 손가락이 지나간 선분에 가장 가까운 이웃 칸을 따라 target까지 채운다
@@ -298,7 +411,7 @@
       var k, d, c, m, off, best, bestOff, bestDir;
       if (stroke.mode === 'draw' && shape.distance(cur, target) > 1) {
         for (k = path.length - 2; k >= 0 && k >= path.length - 4; k--) {
-          if (sameCell(path[k], target)) { path.length = k + 1; return; }  // 빠르게 되짚음
+          if (sameCell(path[k], target)) { path.length = k + 1; lay(target, -1); return; }  // 빠르게 되짚음
         }
       }
       while (!sameCell(cur, target)) {
@@ -322,7 +435,7 @@
     function closeLoop() {
       var path = stroke.path, a = path[0], b = path[path.length - 1], d0, p;
       if (path.length < 4 || dirTo(a, b) < 0) { return; }
-      if (stroke.base[a.y * w + a.x] || stroke.base[b.y * w + b.x]) { return; }
+      if (origAt(a) || origAt(b)) { return; }
       if (connectedEnds(b).length !== 1) { return; }
       if (connectedEnds(a).length !== 1) {
         // 교차점에서 시작한 8자: 시작 칸을 곧게 가로질러 닫을 수 있을 때만
@@ -331,6 +444,7 @@
         if (p.t !== shape.byTurn[n / 2] || exitFor(a.x, a.y, d0) >= 0 || dirTo(a, b) !== opp(d0)) { return; }
       }
       path.push(a);
+      lay(a, 1);
       rebuild();
     }
 
@@ -338,10 +452,7 @@
       if (stroke || !isNum(px) || !isNum(py)) { return false; }
       var c = shape.cellAt(px, py);
       if (!inside(c.x, c.y)) { return false; }
-      stroke = {
-        mode: mode === 'erase' ? 'erase' : 'draw',
-        base: cells.slice(), path: [c], last: { x: px, y: py }
-      };
+      stroke = { mode: mode === 'erase' ? 'erase' : 'draw', saved: {}, path: [c], last: { x: px, y: py } };
       rebuild();
       return true;
     };
@@ -357,21 +468,22 @@
     game.strokeEnd = function () {
       if (!stroke) { return false; }
       if (stroke.mode === 'draw') { closeLoop(); }
-      var s = stroke;
+      var s = stroke, list = diffList(s.saved);
       stroke = null;
-      if (sameCells(s.base, cells)) { return false; }
+      if (!list.length) { game.trains.forEach(syncTrain); return false; }
       if (s.mode === 'draw') { lastStart = s.path[0]; }
-      remember(s.base);
+      commit(s.mode === 'erase' ? 'erase' : 'stroke', list);
       return true;
     };
     game.strokeCancel = function () {
       if (!stroke) { return false; }
-      var changed = !sameCells(stroke.base, cells);
-      cells = stroke.base;
+      var saved = stroke.saved, changed = diffList(saved).length > 0, k;
+      for (k in saved) { if (has(saved, k)) { put(keyX(+k), keyY(+k), saved[k]); } }
       stroke = null;
-      if (changed) { touched(); }
+      if (changed) { touched(); } else { game.trains.forEach(syncTrain); }
       return changed;
     };
+    game.stroking = function () { return !!stroke; };
 
     // ---- 조각 놓기, 지우기, 되돌리기 ----
     function bestRotation(x, y, type) {
@@ -384,32 +496,67 @@
       }
       return best;
     }
-    game.place = function (x, y, type, rot) {
+    function placeAs(kind, x, y, type, rot) {
       if (!inside(x, y) || !has(shape.pieces, type)) { return false; }
-      return edit(function () {
+      return edit(kind, function () {
         var count = rotations(shape, type);
         var r = isNum(rot) ? ((Math.round(rot) % count) + count) % count : bestRotation(x, y, type);
-        put({ x: x, y: y }, { t: type, r: r });
+        put(x, y, makePiece(type, r, get(x, y)));
       });
-    };
+    }
+    function isStraightLike(p) {
+      var l = pieceLinks(shape, p);
+      return l.length === 1 && l[0][1] === opp(l[0][0]);
+    }
+    game.place = function (x, y, type, rot) { return placeAs('place', x, y, type, rot); };
     game.rotate = function (x, y) {
       var p = get(x, y);
       if (!p) { return false; }
-      return game.place(x, y, p.t, p.r + 1);
+      return placeAs('turn', x, y, p.t, p.r + 1);
+    };
+    /* 조각 카드로 칸을 톡(SPEC 2-4). 같은 조각이면 돌리고, 다르면 바꾸고, 비면 놓는다.
+       역, 터널은 양쪽이 이어진 곡선과 교차에는 놓지 않는다(false). 직선 자리에 놓으면 방향을 유지한다. */
+    game.tapPiece = function (x, y, type) {
+      var p = get(x, y);
+      if (!inside(x, y) || !has(shape.pieces, type)) { return false; }
+      if (p && p.t === type) { return game.rotate(x, y); }
+      if (p && shape.pieces[type].onStraight) {
+        if (pieceLinks(shape, p).length > 1) { return false; }
+        if (isStraightLike(p)) { return placeAs('place', x, y, type, p.r); }
+        if (connectedEnds({ x: x, y: y }).length > 1) { return false; }
+      }
+      return game.place(x, y, type);
     };
     game.erase = function (x, y) {
       if (!inside(x, y)) { return false; }
-      return edit(function () { put({ x: x, y: y }, null); });
+      return edit('erase', function () { put(x, y, null); });
     };
     game.clear = function () {
-      return edit(function () { cells = cells.map(function () { return null; }); });
+      return edit('clear', function () { grid.each(function (x, y) { put(x, y, null); }); });
+    };
+    /* 역의 그림표와 이름 바꾸기(되돌리기에 들어감). info {i 0~11 정수, n 문자열}. 반환: 바뀌었으면 true */
+    game.setStation = function (x, y, info) {
+      var p = get(x, y);
+      if (!isStation(p) || !info) { return false; }
+      return edit('label', function () {
+        var q = makePiece(p.t, p.r, p);
+        if (isInt(info.i) && info.i >= 0 && info.i < ICON_COUNT) { q.i = info.i; }
+        if (typeof info.n === 'string') { q.n = info.n.slice(0, NAME_MAX); }
+        put(x, y, q);
+      });
     };
     game.canUndo = function () { return history.length > 0; };
     game.undo = function () {
+      var entry, k;
       if (stroke && game.strokeCancel()) { return true; }  // 긋는 중이면 그 선만 없앤다
       if (!history.length) { return false; }
-      cells = history.pop();
+      entry = history.pop();
+      for (k = entry.list.length - 1; k >= 0; k--) {
+        put(keyX(entry.list[k][0]), keyY(entry.list[k][0]), entry.list[k][1]);
+      }
       touched();
+      clearLoops();
+      emit({ type: 'edit', kind: 'undo', x: keyX(entry.list[0][0]), y: keyY(entry.list[0][0]) });
       return true;
     };
 
@@ -418,136 +565,563 @@
     game.connected = connected;
     game.geometry = function (a, b) { return geo[a][b]; };
     game.eachPiece = function (fn) {
-      var k;
-      for (k = 0; k < cells.length; k++) {
-        if (cells[k]) { fn(k % w, Math.floor(k / w), cells[k], pieceLinks(shape, cells[k])); }
+      grid.each(function (x, y, p) { fn(x, y, p, pieceLinks(shape, p)); });
+    };
+    game.eachIn = function (x0, y0, x1, y1, fn) {
+      grid.eachIn(x0, y0, x1, y1, function (x, y, p) { fn(x, y, p, pieceLinks(shape, p)); });
+    };
+    game.stations = function () {
+      var keys = [], k;
+      for (k in stationKeys) { if (has(stationKeys, k)) { keys.push(+k); } }
+      keys.sort(byNumber);
+      return keys.map(function (key) {
+        var p = atKey(key);
+        return { x: keyX(key), y: keyY(key), i: p.i, n: p.n };
+      });
+    };
+    game.dirty = function () { var box = dirtyBox; dirtyBox = null; return box; };
+
+    // ---- 덩어리(이어진 선로) ----
+    function flood(x0, y0, mark) {
+      var stack = [x0, y0], members = [], x, y, d, c, key;
+      mark[y0 * w + x0] = -1;
+      while (stack.length) {
+        y = stack.pop(); x = stack.pop();
+        members.push(y * w + x);
+        for (d = 0; d < n; d++) {
+          if (!connected(x, y, d)) { continue; }
+          c = shape.neighbor(x, y, d);
+          key = c.y * w + c.x;
+          if (!has(mark, key)) { mark[key] = -1; stack.push(c.x, c.y); }
+        }
       }
+      return members;
+    }
+    /* 편집 뒤 한 번만 다시 센다. 번호는 가능하면 예전 번호를 이어 쓴다(손님 모듈이 덜 헷갈리게).
+       예전 덩어리 둘 이상이 하나가 되면 joined {a, b}(예전 번호 두 개) */
+    function refreshComponents() {
+      var old = comp, next = {}, taken = {};
+      if (!compDirty) { return; }
+      compDirty = false;
+      grid.each(function (x, y) {
+        var members, olds = [], id = -1, k, o;
+        if (has(next, y * w + x)) { return; }
+        members = flood(x, y, next);
+        for (k = 0; k < members.length; k++) {
+          o = has(old, members[k]) ? old[members[k]] : -1;
+          if (o >= 0 && olds.indexOf(o) < 0) { olds.push(o); }
+        }
+        olds.sort(byNumber);
+        for (k = 0; k < olds.length && id < 0; k++) { if (!taken[olds[k]]) { id = olds[k]; } }
+        if (id < 0) { id = compNext++; }
+        taken[id] = true;
+        for (k = 0; k < members.length; k++) { next[members[k]] = id; }
+        if (olds.length > 1) { emit({ type: 'joined', a: olds[0], b: olds[1] }); }
+      });
+      comp = next;
+    }
+    game.component = function (x, y) {
+      refreshComponents();
+      return inside(x, y) && has(comp, y * w + x) ? comp[y * w + x] : -1;
     };
 
-    // ---- 기차: 칸 (x,y)에 변 a로 들어와 변 b로 나간다. s는 칸 안에서 간 거리 ----
-    function emit(type, tr) {
-      events.push({ type: type, train: game.trains.indexOf(tr), x: tr.x, y: tr.y });
-      if (events.length > MAX_EVENTS) { events.shift(); }
+    // ---- 기차의 길 ----
+    /* 기차 = 지나온 길(path: 칸 하나마다 {x, y, a, b, len}, 기관차가 향한 쪽으로 a→b)과 그 위의 위치.
+       e: path 처음부터 기관차 중심까지 거리(칸). 차량 j(0 기관차, 1, 2 객차)는 e - j*CAR_GAP.
+       dir +1이면 기관차가 끌고, -1이면 민다(맨 뒤 차량 lead가 맨 앞). 되돌아서도 차량 순서는 그대로다. */
+    function seg(x, y, a, b) { return { x: x, y: y, a: a, b: b, len: geo[a][b].len }; }
+    function validSeg(s) { return exitFor(s.x, s.y, s.a) === s.b; }
+    function pathLen(tr) {
+      var k, sum = 0;
+      for (k = 0; k < tr.path.length; k++) { sum += tr.path[k].len; }
+      return sum;
     }
-    function poseOf(tr) {
-      var g = geo[tr.a][tr.b];
-      var p = pointAt(g, Math.min(tr.s / g.len, 1));
-      var c = shape.center(tr.x, tr.y);
-      return { x: c.x + p.x, y: c.y + p.y, angle: p.angle, backward: tr.backward };
+    function carPos(tr, j) { return tr.e - j * CAR_GAP; }
+    function leadPos(tr) { return carPos(tr, tr.lead); }
+    // q가 있는 칸. 경계에서는 달리는 쪽(pref) 칸을 고른다. 반환 {i, start}
+    function locate(tr, q, pref) {
+      var path = tr.path, start = 0, k, found = null;
+      for (k = 0; k < path.length; k++) {
+        if (pref > 0 && q < start + path[k].len - EPS) { return { i: k, start: start }; }
+        if (pref < 0 && q > start + EPS) { found = { i: k, start: start }; }
+        start += path[k].len;
+      }
+      if (found) { return found; }
+      return pref > 0 ? { i: path.length - 1, start: start - path[path.length - 1].len } : { i: 0, start: 0 };
+    }
+    function pointOn(tr, q) {
+      var loc = locate(tr, q, 1), s = tr.path[loc.i];
+      var f = Math.min(Math.max((q - loc.start) / s.len, 0), 1);
+      var p = pointAt(geo[s.a][s.b], f), c = shape.center(s.x, s.y);
+      return { x: c.x + p.x, y: c.y + p.y, angle: p.angle };
+    }
+    function startDead(tr) { var s = tr.path[0]; return !facing(s.x, s.y, s.a); }
+    function endDead(tr) { var s = tr.path[tr.path.length - 1]; return !facing(s.x, s.y, s.b); }
+    function onPath(tr, q) { return q >= -EPS && q <= pathLen(tr) + EPS; }
+    function clearOfEnds(tr, q) {
+      return q >= (startDead(tr) ? END_GAP : 0) - EPS && q <= pathLen(tr) - (endDead(tr) ? END_GAP : 0) + EPS;
+    }
+    function carShown(tr, j) {
+      var q = carPos(tr, j);
+      return j <= tr.cars && onPath(tr, q) && (j === tr.lead || clearOfEnds(tr, q));
+    }
+    // 달리는 쪽 맨 앞에 보일 수 있는 차량. 없으면 -1
+    function pickLead(tr) {
+      var pass, j, best = -1;
+      for (pass = 0; pass < 2 && best < 0; pass++) {
+        for (j = 0; j <= tr.cars; j++) {
+          if (!onPath(tr, carPos(tr, j)) || (pass === 0 && !clearOfEnds(tr, carPos(tr, j)))) { continue; }
+          if (best < 0 || (tr.dir > 0 ? j < best : j > best)) { best = j; }
+        }
+      }
+      return best;
+    }
+    function extendEnd(tr) {
+      var s = tr.path[tr.path.length - 1], c, a;
+      if (!facing(s.x, s.y, s.b)) { return false; }
+      c = shape.neighbor(s.x, s.y, s.b);
+      a = opp(s.b);
+      tr.path.push(seg(c.x, c.y, a, exitFor(c.x, c.y, a)));
+      return true;
+    }
+    function extendStart(tr) {
+      var s = tr.path[0], c, b, added;
+      if (!facing(s.x, s.y, s.a)) { return false; }
+      c = shape.neighbor(s.x, s.y, s.a);
+      b = opp(s.a);
+      added = seg(c.x, c.y, exitFor(c.x, c.y, b), b);
+      tr.path.unshift(added);
+      tr.e += added.len;
+      return true;
+    }
+    // 세 차량이 놓일 만큼 길을 지금 선로를 따라 늘리고, 필요 없는 칸은 버린다(path는 몇 칸뿐)
+    function cover(tr) {
+      var path = tr.path, guard = 0;
+      while (carPos(tr, 2) < -EPS && guard++ < 10 && extendStart(tr)) { /* 뒤쪽 */ }
+      while (tr.e > pathLen(tr) + EPS && guard++ < 20 && extendEnd(tr)) { /* 앞쪽 */ }
+      while (path.length > 1 && path[0].len <= carPos(tr, 2) - EPS) { tr.e -= path[0].len; path.shift(); }
+      while (path.length > 1 && pathLen(tr) - path[path.length - 1].len >= tr.e + EPS) { path.pop(); }
+    }
+    // 칸 (x,y)에서 변 out으로 나가 따라간 길이(칸). 같은 칸에 변 homeA로 돌아오면 고리
+    function trace(x, y, out, homeA, budget) {
+      var cx = x, cy = y, d = out, len = 0, guard = 0, c, inEdge, ex;
+      while (len < budget && guard++ < 64) {
+        if (!facing(cx, cy, d)) { return { len: len, loop: false }; }
+        c = shape.neighbor(cx, cy, d);
+        inEdge = opp(d);
+        if (homeA >= 0 && c.x === x && c.y === y && inEdge === homeA) { return { len: len, loop: true }; }
+        ex = exitFor(c.x, c.y, inEdge);
+        len += geo[inEdge][ex].len;
+        cx = c.x; cy = c.y; d = ex;
+      }
+      return { len: len, loop: false };
+    }
+    // 이어진 길의 길이로 보이는 객차 수를 정한다(5-2 표). 바뀌면 이벤트 cars
+    function measureCars(tr) {
+      var s = tr.path[locate(tr, leadPos(tr), tr.dir).i], cap = CARS_BY_LEN[0][0];
+      var f = trace(s.x, s.y, s.b, s.a, cap), len = s.len + f.len, k, cars = 0;
+      if (!f.loop && len < cap) { len += trace(s.x, s.y, s.a, -1, cap - len).len; }
+      if (f.loop) { len = Infinity; }
+      for (k = CARS_BY_LEN.length - 1; k >= 0; k--) { if (len >= CARS_BY_LEN[k][0]) { cars = CARS_BY_LEN[k][1]; } }
+      tr.bounce = len < BOUNCE_LEN;
+      if (tr.cars >= 0 && cars !== tr.cars) { emit({ type: 'cars', train: game.trains.indexOf(tr), shown: cars }); }
+      tr.cars = cars;
+    }
+    // 그리기와 시험이 보는 칸(tr.x, tr.y)과 달리는 쪽 변(tr.a → tr.b)을 맞춘다
+    function publish(tr) {
+      var j = carShown(tr, 0) ? 0 : tr.lead, q = carPos(tr, j), s = tr.path[locate(tr, q, 1).i];
+      tr.x = s.x; tr.y = s.y;
+      tr.a = tr.dir > 0 ? s.a : s.b;
+      tr.b = tr.dir > 0 ? s.b : s.a;
+      tr.last = pointOn(tr, q);
+    }
+    // 길이나 앞뒤가 바뀐 뒤 객차 수, 길, 맨 앞 차량을 다시 맞춘다
+    function settle(tr) {
+      var q = leadPos(tr), j;
+      measureCars(tr);
+      if (tr.lead > tr.cars) { tr.lead = tr.cars; }
+      cover(tr);
+      j = pickLead(tr);
+      if (j < 0) { tr.e = q; tr.lead = 0; cover(tr); j = 0; }  // 아무 차량도 못 놓이면 맨 앞 자리에 기관차를
+      tr.lead = j;
+      publish(tr);
+    }
+
+    // ---- 기차 놓기와 선로 변경 ----
+    function newTrain() {
+      return {
+        kind: KINDS[0], on: false, path: [], e: 0, dir: 1, lead: 0, cars: -1, bounce: false,
+        v: 0, target: null, rate: 0, turning: false, wait: 0, waitKind: null, stopAt: -1,
+        stopKey: -1, since: RESTOP_DIST, loop: {}, last: null, x: 0, y: 0, a: 0, b: 0
+      };
+    }
+    // 칸 (x,y)의 길 a→b 위, 들어온 변에서 s(칸) 지점에 기관차를 앞세워 놓는다
+    function resetPath(tr, x, y, a, b, s) {
+      tr.path = [seg(x, y, a, b)];
+      tr.e = s; tr.dir = 1; tr.lead = 0; tr.on = true; tr.turning = false;
+      tr.wait = 0; tr.waitKind = null; tr.loop = {};
+      tr.stopKey = y * w + x; tr.since = 0;   // 역 위에 올려도 그 자리에서 바로 서지 않게
+      settle(tr);
     }
     function nearestTrack(px, py) {
       var best = null, bestD = 0;
-      game.eachPiece(function (x, y) {
+      grid.each(function (x, y) {
         var c = shape.center(x, y);
         var d = (c.x - px) * (c.x - px) + (c.y - py) * (c.y - py);
         if (!best || d < bestD - EPS) { best = { x: x, y: y }; bestD = d; }
       });
       return best;
     }
-    function putTrain(tr, c) {          // 칸 가운데에, 이어진 쪽을 보게 올린다
-      var links = pieceLinks(shape, get(c.x, c.y));
-      var l = links[0], k, turn;
+    // 칸 가운데에 올린다. from(들어온 변)이 그 칸의 길에 있으면 그 방향, 아니면 이어진 쪽을 보게
+    function putTrain(tr, c, from) {
+      var links = pieceLinks(shape, get(c.x, c.y)), l = links[0], k, turn, ex = exitFor(c.x, c.y, from);
+      if (isInt(from) && ex >= 0) { resetPath(tr, c.x, c.y, from, ex, geo[from][ex].len / 2); return; }
       for (k = 1; k < links.length && !connected(c.x, c.y, l[0]) && !connected(c.x, c.y, l[1]); k++) {
         l = links[k];                   // 교차는 이어진 길을 고른다
       }
       turn = !connected(c.x, c.y, l[0]) || connected(c.x, c.y, l[1]);
-      tr.x = c.x; tr.y = c.y;
-      tr.a = turn ? l[0] : l[1];
-      tr.b = turn ? l[1] : l[0];
-      tr.s = geo[tr.a][tr.b].len / 2;
-      tr.on = true;
-      tr.backward = false;
+      resetPath(tr, c.x, c.y, turn ? l[0] : l[1], turn ? l[1] : l[0], geo[l[0]][l[1]].len / 2);
     }
-    // 선로가 바뀐 뒤 기차를 맞춘다. 발밑이 바뀌면 새 모양을 타고, 없어지면 가까운 선로로 옮긴다
-    function syncTrain(tr) {
-      var p = get(tr.x, tr.y), f, exit, links, pos, c, u, v;
-      if (tr.on && p) {
-        f = tr.s / geo[tr.a][tr.b].len;
-        exit = exitFor(tr.x, tr.y, tr.a);
-        if (exit === tr.b) { return; }
-        if (exit >= 0) {
-          tr.b = exit;
-        } else if (exitFor(tr.x, tr.y, tr.b) >= 0) {
-          tr.a = exitFor(tr.x, tr.y, tr.b);
-        } else {
-          links = pieceLinks(shape, p)[0];
-          u = shape.units[links[0]]; v = shape.units[tr.b];
-          c = u[0] * v[0] + u[1] * v[1] > EPS;   // 가던 방향에 가까운 쪽으로
-          tr.a = c ? links[1] : links[0];
-          tr.b = c ? links[0] : links[1];
-        }
-        tr.s = f * geo[tr.a][tr.b].len;
-        return;
-      }
-      if (tr.on && facing(tr.x, tr.y, tr.b)) {
-        enterNext(tr);
-        emit('jump', tr);
-        return;
-      }
-      pos = poseOf(tr);
-      c = nearestTrack(pos.x, pos.y);
-      if (!c) { tr.on = false; return; }
+    function trainEvent(type, tr, extra) {
+      var s = tr.path[locate(tr, leadPos(tr), 1).i];   // 위치는 맨 앞 차량의 칸(부딪힌 곳)
+      var ev = { type: type, train: game.trains.indexOf(tr), x: s.x, y: s.y }, k;
+      for (k in extra) { if (has(extra, k)) { ev[k] = extra[k]; } }
+      emit(ev);
+    }
+    function jumpNearest(tr, pt) {
+      var c = nearestTrack(pt.x, pt.y);
+      if (!c) { tr.on = false; tr.v = 0; tr.last = pt; return; }
       putTrain(tr, c);
-      emit('jump', tr);
+      trainEvent('jump', tr);
     }
-    function enterNext(tr) {
-      var c = shape.neighbor(tr.x, tr.y, tr.b);
-      tr.x = c.x; tr.y = c.y;
-      tr.a = opp(tr.b);
-      tr.b = exitFor(c.x, c.y, tr.a);
-      tr.s = 0;
-    }
-    function advance(tr, dist) {
-      var guard = 0, len, open, limit, t;
-      while (dist > EPS && guard++ < 1000) {
-        len = geo[tr.a][tr.b].len;
-        open = facing(tr.x, tr.y, tr.b);
-        limit = open ? len : len - END_INSET;
-        if (tr.s + dist < limit) { tr.s += dist; return; }
-        dist -= Math.max(0, limit - tr.s);
-        tr.s = Math.max(tr.s, limit);
-        if (open) {
-          enterNext(tr);
-        } else {                        // 끝이나 끊긴 곳: 항상 되돌아간다
-          t = tr.a; tr.a = tr.b; tr.b = t;
-          tr.s = len - tr.s;
-          tr.backward = !tr.backward;
-          emit('reverse', tr);
+    // 맨 앞 차량이 있는 칸은 그대로인데 지나온 길 일부가 바뀜: 바뀐 칸부터 잘라 내고 지금 선로로 다시 잇는다
+    function cutInvalid(tr, at) {
+      var path = tr.path, k, m;
+      for (k = at + 1; k < path.length; k++) { if (!validSeg(path[k])) { path.length = k; break; } }
+      for (k = at - 1; k >= 0; k--) {
+        if (!validSeg(path[k])) {
+          for (m = 0; m <= k; m++) { tr.e -= path[0].len; path.shift(); }
+          break;
         }
       }
+    }
+    // 맨 앞 차량의 칸 모양이 바뀜: 같은 칸의 새 길로 옮겨 탄다(가던 비율 유지)
+    function reorient(tr, loc, q) {
+      var s = tr.path[loc.i], p = get(s.x, s.y), ta = tr.dir > 0 ? s.a : s.b, tb = tr.dir > 0 ? s.b : s.a;
+      var f = tr.dir > 0 ? (q - loc.start) / s.len : (loc.start + s.len - q) / s.len, ex, l, u, v, c, ns;
+      ex = exitFor(s.x, s.y, ta);
+      if (ex >= 0) { tb = ex; } else if (exitFor(s.x, s.y, tb) >= 0) { ta = exitFor(s.x, s.y, tb); } else {
+        l = pieceLinks(shape, p)[0];
+        u = shape.units[l[0]]; v = shape.units[tb];
+        c = u[0] * v[0] + u[1] * v[1] > EPS;   // 가던 방향에 가까운 쪽으로
+        ta = c ? l[1] : l[0]; tb = c ? l[0] : l[1];
+      }
+      ns = tr.dir > 0 ? seg(s.x, s.y, ta, tb) : seg(s.x, s.y, tb, ta);
+      tr.path = [ns];
+      tr.e = (tr.dir > 0 ? f : 1 - f) * ns.len + tr.lead * CAR_GAP;
+      settle(tr);
+    }
+    /* 선로가 바뀐 뒤 기차를 맞춘다(SPEC 5-3). 긋는 중에는 부르지 않는다 */
+    function syncTrain(tr) {
+      var q, loc, s, ex, c;
+      if (!tr.on) { if (tr.last) { jumpNearest(tr, tr.last); } return; }
+      q = leadPos(tr); loc = locate(tr, q, tr.dir); s = tr.path[loc.i];
+      if (validSeg(s)) { cutInvalid(tr, loc.i); settle(tr); return; }
+      if (get(s.x, s.y)) { reorient(tr, loc, q); return; }
+      ex = tr.dir > 0 ? s.b : s.a;
+      if (facing(s.x, s.y, ex)) {        // 앞 칸이 이어져 있으면 거기로
+        c = shape.neighbor(s.x, s.y, ex);
+        resetPath(tr, c.x, c.y, opp(ex), exitFor(c.x, c.y, opp(ex)), 0);
+        trainEvent('jump', tr);
+        return;
+      }
+      jumpNearest(tr, pointOn(tr, q));
     }
 
-    game.startTrain = function (x, y) {
-      var tr = game.trains[0], given = isNum(x) && isNum(y), from, c;
-      if (given || !tr || !tr.on) {
-        from = given ? { x: x, y: y } : (lastStart || { x: 0, y: 0 });
-        from = shape.center(from.x, from.y);
-        c = nearestTrack(from.x, from.y);
-        if (!c) { return false; }
-        if (!tr) { tr = {}; game.trains.push(tr); }
-        putTrain(tr, c);
+    // ---- 기차 달리기 ----
+    function deadAhead(tr, i) {
+      return tr.dir > 0 ? i === tr.path.length - 1 && endDead(tr) : i === 0 && startDead(tr);
+    }
+    // 맨 앞 차량이 새 칸에 들어감: enter, 같은 칸에 같은 변으로 다시 들어오면 loop
+    function entered(tr, s) {
+      var from = tr.dir > 0 ? s.a : s.b, key = (s.y * w + s.x) * n + from;
+      emit({ type: 'enter', train: game.trains.indexOf(tr), x: s.x, y: s.y, from: from });
+      if (tr.loop[key]) {
+        emit({ type: 'loop', train: game.trains.indexOf(tr), x: s.x, y: s.y });
+        tr.loop = {};
       }
+      tr.loop[key] = true;
+    }
+    // 경계에 선 맨 앞 차량을 다음 칸으로 넘긴다. 다음 칸이 없거나 바뀌었으면 지금 선로로 잇는다. 못 가면 false
+    function stepInto(tr, i) {
+      var k = i + tr.dir, path = tr.path, m;
+      if (k >= 0 && k < path.length && !validSeg(path[k])) {
+        if (tr.dir > 0) { path.length = k; } else {
+          for (m = 0; m <= k; m++) { tr.e -= path[0].len; path.shift(); }
+          i = 0;
+        }
+      }
+      if (tr.dir > 0 && i === path.length - 1 && !extendEnd(tr)) { return false; }
+      if (tr.dir < 0 && i === 0 && !extendStart(tr)) { return false; }
+      entered(tr, path[tr.dir > 0 ? i + 1 : locate(tr, leadPos(tr), -1).i]);
+      return true;
+    }
+    // 앞에 설 역이 있으면 그 역 가운데까지 거리, 없으면 Infinity
+    function stationAhead(tr, s, loc, q) {
+      var key = s.y * w + s.x, d;
+      if (!isStation(get(s.x, s.y))) { return Infinity; }
+      d = tr.dir > 0 ? loc.start + s.len / 2 - q : q - loc.start - s.len / 2;
+      // 왜: 더해 온 거리의 반올림으로 가운데 바로 앞(1e-14)에 멈춰 있을 수 있어, 아주 조금 지난 것까지 도착으로 본다
+      if (d < -1e-7 || (key === tr.stopKey && tr.since + d < RESTOP_DIST)) { return Infinity; }
+      return Math.max(d, 0);
+    }
+    /* 맨 앞 차량을 길을 따라 dist(칸)까지 옮긴다. 막다른 길 끝이나 역 가운데에 닿으면 거기서 멈춘다.
+       반환 {moved 실제로 간 거리, stop null|'end'|'station', key 역 칸 번호} */
+    function moveLead(tr, dist) {
+      var moved = 0, guard = 0, q, loc, s, toBound, toLimit, toStation, step;
+      while (dist - moved > EPS && guard++ < 1000) {
+        q = leadPos(tr); loc = locate(tr, q, tr.dir); s = tr.path[loc.i];
+        toBound = tr.dir > 0 ? loc.start + s.len - q : q - loc.start;
+        if (toBound <= EPS) {
+          if (!stepInto(tr, loc.i)) { return { moved: moved, stop: 'end' }; }
+          continue;
+        }
+        toLimit = deadAhead(tr, loc.i) ? toBound - END_GAP : Infinity;
+        if (toLimit <= EPS) { return { moved: moved, stop: 'end' }; }
+        toStation = stationAhead(tr, s, loc, q);
+        step = Math.min(dist - moved, toBound, toLimit, toStation);
+        tr.e += tr.dir * step; moved += step; tr.since += step;
+        if (step === toLimit) { return { moved: moved, stop: 'end' }; }
+        if (step === toStation) { return { moved: moved, stop: 'station', key: s.y * w + s.x }; }
+      }
+      return { moved: moved, stop: null };
+    }
+    function flip(tr, cause) {
+      if (cause) { trainEvent('reverse', tr, { cause: cause }); }   // 돌아서기 전 맨 앞 칸에서
+      tr.dir = -tr.dir;
+      tr.turning = false;
+      tr.target = null;
+      tr.loop = {};
+      tr.lead = Math.max(pickLead(tr), 0);
+      publish(tr);
+    }
+    function arrive(tr, res) {
+      tr.v = 0; tr.target = null;
+      if (res.stop === 'end') {
+        tr.wait = END_WAIT_S; tr.waitKind = 'end';
+        publish(tr);
+        trainEvent('reverse', tr, { cause: 'end' });
+        return;
+      }
+      tr.wait = STATION_WAIT_S; tr.waitKind = 'station'; tr.stopAt = res.key;
+      emit({ type: 'arrive', train: game.trains.indexOf(tr), x: keyX(res.key), y: keyY(res.key) });
+    }
+    function endWait(tr) {
+      var kind = tr.waitKind, loc;
+      tr.wait = 0; tr.waitKind = null; tr.target = null;
+      if (kind === 'end') { flip(tr, null); return; }
+      if (kind !== 'station') { return; }
+      emit({ type: 'depart', train: game.trains.indexOf(tr), x: keyX(tr.stopAt), y: keyY(tr.stopAt) });
+      tr.stopKey = tr.stopAt; tr.since = 0;
+      loc = locate(tr, leadPos(tr), tr.dir);
+      if (deadAhead(tr, loc.i)) { flip(tr, 'station'); }   // 막다른 끝의 역: 끝까지 가지 않고 돌아선다
+    }
+    function targetSpeed(tr) {
+      return tr.bounce || !game.running || tr.turning ? 0 : game.speed;
+    }
+    function rampRate(tr, target) {
+      var diff = Math.abs(target - tr.v), dur;
+      if (tr.turning) { dur = TURN_S; } else if (target < tr.v) { dur = target === 0 ? BRAKE_S : SPEED_CHANGE_S; } else {
+        dur = tr.v <= EPS ? START_S : SPEED_CHANGE_S;
+      }
+      return diff / dur;
+    }
+    // 처음 속도 v, 가속도 acc로 d(칸)를 가는 데 걸리는 시간(초). 등가속이라 시간 간격과 무관하게 같은 위치가 나온다
+    function timeFor(d, v, acc, tMax) {
+      var t, disc;
+      if (Math.abs(acc) < EPS) { t = v > EPS ? d / v : 0; } else {
+        disc = Math.max(v * v + 2 * acc * d, 0);
+        t = (-v + Math.sqrt(disc)) / acc;
+      }
+      return Math.min(Math.max(t, 0), tMax);
+    }
+    /* 한 기차를 dt초 진행. 속도 변화, 정차, 막다른 길이 dt 중간에 일어나도 그 순간에서 나눠 계산한다 */
+    function runTrain(tr, dt) {
+      var rem = dt, moved = false, guard = 0, target, acc, tRamp, tau, res, t;
+      if (stroke && !validSeg(tr.path[locate(tr, leadPos(tr), tr.dir).i])) { return false; }  // 긋는 중 발밑이 없어짐: 멈춰 기다림
+      while (rem > EPS && guard++ < 200) {
+        if (tr.wait > 0) {
+          if (!game.running) { break; }        // 멈춤을 누르면 남은 정차 시간도 멈춘다
+          t = Math.min(rem, tr.wait); tr.wait -= t; rem -= t; moved = true;
+          if (tr.wait <= EPS) { endWait(tr); }
+          continue;
+        }
+        target = targetSpeed(tr);
+        if (tr.target !== target) { tr.target = target; tr.rate = rampRate(tr, target); }
+        if (Math.abs(tr.v - target) <= EPS) {
+          tr.v = target;
+          if (target === 0) { if (tr.turning) { flip(tr, 'button'); continue; } break; }
+          acc = 0; tRamp = Infinity;
+        } else {
+          acc = target > tr.v ? tr.rate : -tr.rate;
+          tRamp = Math.abs(target - tr.v) / tr.rate;
+        }
+        tau = Math.min(rem, tRamp);
+        res = moveLead(tr, tr.v * tau + acc * tau * tau / 2);
+        if (res.moved > EPS) { moved = true; }
+        if (res.stop) { rem -= timeFor(res.moved, tr.v, acc, tau); arrive(tr, res); continue; }
+        tr.v = tau === tRamp ? target : tr.v + acc * tau;
+        rem -= tau;
+      }
+      cover(tr);
+      publish(tr);
+      return moved;
+    }
+
+    game.startTrain = function (x, y, from) {
+      var tr = game.trains[0], given = isNum(x) && isNum(y), at, c;
+      if (given || !tr || !tr.on) {
+        at = given ? { x: x, y: y } : (lastStart || { x: 0, y: 0 });
+        at = shape.center(at.x, at.y);
+        c = nearestTrack(at.x, at.y);
+        if (!c) { return false; }
+        if (!tr) { tr = newTrain(); game.trains.push(tr); }
+        putTrain(tr, c, given && c.x === x && c.y === y ? from : undefined);
+      }
+      tr.loop = {};
       game.running = true;
       return true;
     };
     game.stopTrain = function () { game.running = false; };
     game.update = function (dt) {
       var moved = false;
-      if (!game.running || !(dt > 0)) { return false; }
+      if (!(dt > 0)) { return false; }
       dt = Math.min(dt, MAX_DT);
       game.trains.forEach(function (tr) {
-        if (tr.on) { advance(tr, game.speed * dt); moved = true; }
+        if (tr.on && runTrain(tr, dt)) { moved = true; }
       });
       return moved;
     };
+    function trainAt(index) { return game.trains[index || 0] || null; }
     game.pose = function (index) {
-      var tr = game.trains[index || 0];
-      return tr && tr.on ? poseOf(tr) : null;
+      var tr = trainAt(index), p;
+      if (!tr || !tr.on) { return null; }
+      p = pointOn(tr, carPos(tr, carShown(tr, 0) ? 0 : tr.lead));
+      return { x: p.x, y: p.y, angle: p.angle + (tr.dir < 0 ? Math.PI : 0), backward: tr.dir < 0 };
     };
-    game.takeEvents = function () { var out = events; events = []; return out; };
+    game.poses = function (index) {
+      var tr = trainAt(index);
+      if (!tr || !tr.on) { return []; }
+      return VEHICLES.map(function (kind, j) {
+        var q = Math.min(Math.max(carPos(tr, j), 0), pathLen(tr)), p = pointOn(tr, q);
+        return { x: p.x, y: p.y, angle: p.angle, kind: kind, shown: carShown(tr, j) };
+      });
+    };
+    /* 속도(초당 칸). 달리는 중이면 0.5초에 걸쳐 바뀐다. 반환: 받아들였으면 true */
+    game.setSpeed = function (v) {
+      if (!isNum(v) || v <= 0) { return false; }
+      game.speed = v;
+      game.trains.forEach(function (tr) { tr.target = null; });
+      return true;
+    };
+    /* 방향 바꾸기(방향 버튼). 달리는 중이면 0.3초 감속 뒤 반대로, 멈춤이면 바로 반대로 출발. 반환: 기차가 있으면 true */
+    game.reverse = function (index) {
+      var tr = trainAt(index);
+      if (!tr || !tr.on) { return false; }
+      if (game.running && tr.v > EPS) { tr.turning = true; tr.target = null; return true; }
+      if (tr.waitKind === 'end') { tr.wait = 0; tr.waitKind = null; }
+      flip(tr, 'button');
+      game.running = true;
+      return true;
+    };
+    /* 정차 시간 정하기. sec 초(0이면 다음 update에 바로 출발). 역에 서 있지 않으면 그 자리에서 sec초 선다 */
+    game.hold = function (index, sec) {
+      var tr = trainAt(index);
+      if (!tr || !tr.on || !isNum(sec)) { return false; }
+      if (!tr.waitKind) { if (sec <= 0) { return false; } tr.waitKind = 'hold'; tr.v = 0; tr.target = null; }
+      tr.wait = Math.max(sec, EPS);
+      return true;
+    };
+    game.setKind = function (index, kind) {
+      var tr = trainAt(index);
+      if (!tr || KINDS.indexOf(kind) < 0) { return false; }
+      tr.kind = kind;
+      return true;
+    };
+    game.takeEvents = function () {
+      refreshComponents();
+      var out = events;
+      events = [];
+      return out;
+    };
+
+    // ---- 저장(SPEC 7-2의 p, st, sw, tr 부분. 나머지는 TrainStore가 붙인다) ----
+    function dumpTrain(tr) {
+      var c = tr.on || !tr.last ? { x: tr.x, y: tr.y } : shape.cellAt(tr.last.x, tr.last.y);
+      return {
+        k: tr.kind, x: c.x, y: c.y, from: tr.a, run: game.running ? 1 : 0,
+        sp: game.speed >= (SPEEDS[0] + SPEEDS[1]) / 2 ? 1 : 0
+      };
+    }
+    game.dump = function () {
+      var p = [];
+      grid.each(function (x, y, piece) { p.push(x, y, shape.pieces[piece.t].no, piece.r); });
+      return { p: p, st: game.stations(), sw: [], tr: game.trains.map(dumpTrain) };
+    };
+    function loadPieces(list) {
+      var dropped = list.length % 4, k, x, y, type, r;
+      for (k = 0; k + 3 < list.length; k += 4) {
+        x = list[k]; y = list[k + 1]; type = byNo[list[k + 2]]; r = list[k + 3];
+        if (!inside(x, y) || !isInt(list[k + 2]) || !type || !isInt(r) || r < 0 || r >= n || get(x, y)) { dropped++; continue; }
+        put(x, y, makePiece(type, r % rotations(shape, type), null));
+      }
+      return dropped;
+    }
+    function loadStations(list) {
+      var dropped = 0;
+      if (!isArray(list)) { return 0; }
+      list.forEach(function (s) {
+        var p = s && get(s.x, s.y), q;
+        if (!isStation(p)) { dropped++; return; }
+        q = makePiece(p.t, p.r, p);
+        if (isInt(s.i) && s.i >= 0 && s.i < ICON_COUNT) { q.i = s.i; }
+        if (typeof s.n === 'string') { q.n = s.n.slice(0, NAME_MAX); }
+        put(s.x, s.y, q);
+      });
+      return dropped;
+    }
+    function loadTrains(list) {
+      var dropped = 0;
+      if (!isArray(list)) { return 0; }
+      list.forEach(function (t) {
+        var tr;
+        if (!t || game.trains.length >= MAX_TRAINS || !get(t.x, t.y)) { dropped++; return; }
+        tr = newTrain();
+        tr.kind = KINDS.indexOf(t.k) >= 0 ? t.k : KINDS[0];
+        game.trains.push(tr);
+        putTrain(tr, { x: t.x, y: t.y }, t.from);
+        if (t.run === 1) { game.running = true; }
+        if (t.sp === 0 || t.sp === 1) { game.speed = SPEEDS[t.sp]; }
+      });
+      return dropped;
+    }
+    /* 저장된 판 열기. obj: dump 형식. 이상한 항목은 그것만 버린다(SPEC 7-4). 되돌리기 기록은 비운다.
+       분기(sw)는 묶음 K 전이라 모두 버린 것으로 센다. 반환: 버린 항목 수, obj 자체가 이상하면 -1 */
+    game.load = function (obj) {
+      var dropped;
+      if (!obj || typeof obj !== 'object' || !isArray(obj.p)) { return -1; }
+      grid = TrainGrid.create(w, h);
+      history = []; change = null; stroke = null; stationKeys = {}; events = [];
+      comp = {}; compNext = 0; compDirty = true; lastStart = null;
+      game.trains = []; game.running = false;
+      dropped = loadPieces(obj.p) + loadStations(obj.st) + (isArray(obj.sw) ? obj.sw.length : 0) + loadTrains(obj.tr);
+      game.version++;
+      dirtyBox = { x0: 0, y0: 0, x1: w - 1, y1: h - 1 };
+      return dropped;
+    };
 
     return game;
   }
 
-  return { createGame: createGame, SHAPES: SHAPES, linkGeometry: linkGeometry, pointAt: pointAt };
+  return { createGame: createGame, SHAPES: SHAPES, linkGeometry: linkGeometry, pointAt: pointAt, makeRng: makeRng };
 });

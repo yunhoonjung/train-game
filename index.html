@@ -2,61 +2,35 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<title>기차 게임</title>
+<title>기찻길 공작소</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#7ec8f0">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/hud.css">
+<link rel="stylesheet" href="css/home.css">
 </head>
-<body class="home">
+<body>
 <canvas id="stage"></canvas>
-
-<button id="start" class="start" type="button" aria-label="놀이 시작">
-  <svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" fill="#43a047"/><path d="M19 12l17 12-17 12z" fill="#fff"/></svg>
-</button>
-
-<div id="app" class="app">
-  <div id="barTools" class="bar tools">
-    <button id="bHome" class="btn" type="button" aria-label="처음으로">
-      <svg viewBox="0 0 48 48"><path d="M6 24L24 8l18 16" fill="none" stroke="#546e7a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 22v18h10V30h4v10h10V22L24 11z" fill="#ffb74d"/><rect x="21" y="30" width="6" height="10" fill="#8d6e4a"/></svg>
-    </button>
-    <button id="bDraw" class="btn on" type="button" aria-label="선 긋기">
-      <svg viewBox="0 0 48 48"><path d="M5 34C14 34 14 14 24 14S34 34 43 34" fill="none" stroke="#8d6e4a" stroke-width="9" stroke-linecap="round"/><path d="M5 34C14 34 14 14 24 14S34 34 43 34" fill="none" stroke="#cfd8dc" stroke-width="3" stroke-linecap="round"/><path d="M33 6l9 9-14 14-10 2 2-10z" fill="#ffd740" stroke="#455a64" stroke-width="2" stroke-linejoin="round"/></svg>
-    </button>
-    <button id="bPiece" class="btn" type="button" aria-label="조각 놓기">
-      <svg viewBox="0 0 48 48"><rect x="5" y="5" width="17" height="17" rx="3" fill="#c5e1a5"/><rect x="26" y="5" width="17" height="17" rx="3" fill="#c5e1a5"/><rect x="5" y="26" width="17" height="17" rx="3" fill="#c5e1a5"/><rect x="26" y="26" width="17" height="17" rx="3" fill="#ffb74d"/><path d="M9 33.5h9M30 34.5c4 0 5-3 5-5" fill="none" stroke="#5a5f66" stroke-width="3" stroke-linecap="round"/></svg>
-    </button>
-    <button id="bErase" class="btn" type="button" aria-label="지우개">
-      <svg viewBox="0 0 48 48"><path d="M8 30L26 10l14 12-14 16H14z" fill="#f48fb1" stroke="#ad1457" stroke-width="2.5" stroke-linejoin="round"/><path d="M19 17l15 13" stroke="#ad1457" stroke-width="2.5"/><rect x="12" y="40" width="26" height="4" rx="2" fill="#90a4ae"/></svg>
-    </button>
-  </div>
-
-  <div id="barPiece" class="bar pieces" hidden></div>
-
-  <div id="board" class="board"><canvas id="boardCanvas"></canvas></div>
-
-  <div id="barRun" class="bar run">
-    <button id="bClear" class="btn" type="button" aria-label="모두 지우기 (길게 누르기)">
-      <svg viewBox="0 0 48 48"><circle class="ring" cx="24" cy="24" r="21" fill="none" stroke="#e53935" stroke-width="4" stroke-dasharray="132" stroke-dashoffset="132" transform="rotate(-90 24 24)"/><path d="M14 16h20l-2 22H16z" fill="#90a4ae" stroke="#455a64" stroke-width="2.5" stroke-linejoin="round"/><path d="M11 16h26M19 16v-4h10v4" fill="none" stroke="#455a64" stroke-width="3" stroke-linecap="round"/><path d="M20 21v12M28 21v12" stroke="#eceff1" stroke-width="3" stroke-linecap="round"/></svg>
-    </button>
-    <button id="bUndo" class="btn" type="button" aria-label="되돌리기">
-      <svg viewBox="0 0 48 48"><path d="M16 8L7 17l9 9" fill="none" stroke="#1565c0" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 17h20a10 10 0 010 20h-8" fill="none" stroke="#1565c0" stroke-width="5" stroke-linecap="round"/></svg>
-    </button>
-    <button id="bGo" class="btn go" type="button" aria-label="기차 출발과 멈춤">
-      <svg class="icoGo" viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" fill="#43a047"/><path d="M19 12l17 12-17 12z" fill="#fff"/></svg>
-      <svg class="icoStop" viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" fill="#e53935"/><rect x="14" y="14" width="20" height="20" rx="3" fill="#fff"/></svg>
-    </button>
-  </div>
-</div>
-
+<div id="hudRoot"></div>
 <div id="ready" class="ready" hidden>
   <span class="ready-icon"></span>
   <span class="ready-text">오프라인 준비 완료</span>
 </div>
 <script src="js/pwa.js"></script>
+<script src="js/store.js"></script>
+<script src="js/boards.js"></script>
+<script src="js/grid.js"></script>
 <script src="js/logic.js"></script>
+<script src="js/view.js"></script>
+<script src="js/input.js"></script>
+<script src="js/draw.js"></script>
+<script src="js/hud.js"></script>
+<script src="js/sound.js"></script>
+<script src="js/react.js"></script>
+<script src="js/home.js"></script>
 <script src="js/play.js"></script>
 <script src="js/main.js"></script>
 </body>
