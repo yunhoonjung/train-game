@@ -1,9 +1,9 @@
-/* 미션 화면 조각: 미션 목록 12칸과 별, 위쪽 목표 그림, 클리어 연출(SPEC 10-2). 글 없이 그림만 쓴다(번호 숫자 제외). DOM 전용, 규칙 판단은 하지 않는다.
-   전역: window.TrainMissionUi (옛 이름 TrainMissionUI도 같은 객체). 의존: TrainMissions(list, get, count)
+/* 미션 화면 조각: 미션 목록 12칸(6살/8살 탭)과 별, 위쪽 목표 그림, 클리어 연출(SPEC 10-2). 글 없이 그림만 쓴다(번호 숫자 제외). DOM 전용, 규칙 판단은 하지 않는다.
+   전역: window.TrainMissionUi (옛 이름 TrainMissionUI도 같은 객체). 의존: TrainMissions(list(age), get, count)
    단위: 시간은 ms. 저장은 하지 않고 콜백으로 알린다(저장 형식: 호출하는 쪽이 {미션 번호: 별 수}로 갖는다).
 
    공개 함수
-     open(opt)            목록 열기. opt {progress: {번호: 별 0~3}, onChoose(missionId), onHome(), parent(기본 document.body)}
+     open(opt)            목록 열기. opt {age 6|8(기본 6, 위쪽 6 8 탭으로 바꿈), progress: {번호: 별 0~3}, onChoose(missionId), onAge(age) 탭을 눌렀을 때(알림용), onHome(), parent(기본 document.body)}
      close()              목록과 클리어 창 닫기.  isOpen() → 목록이 열려 있나
      showGoals(mission, done, parent, onHint)   위 가운데 목표 그림 놓기. done [bool] 이룬 목표. 이미 있으면 다시 만든다. onHint를 주면 목표 줄 오른쪽에 전구(힌트) 버튼을 붙인다
      setGoals(done)       체크 갱신(새로 이룬 목표는 통통 튄다). 모두 이루면 true 반환
@@ -24,6 +24,8 @@
   var CONFETTI_COLORS = ['#ef5350', '#ffca28', '#66bb6a', '#42a5f5', '#ab47bc', '#ff7043'];
   var NS = 'http://www.w3.org/2000/svg';
 
+  var AGES = [6, 8];            // 목록 탭(나이). 8살 미션 번호는 101부터라 별 저장이 겹치지 않는다
+  var AGE8_NUM_OFFSET = 100;    // 카드에 보이는 번호 = 미션 번호 - 이 값(8살만)
   var listEl = null, goalsEl = null, clearEl = null, timer = 0, goalMark = [];
 
   // ---- 그림(SVG 문자열). 새 그림은 표에 한 줄 ----
@@ -98,28 +100,48 @@
   function remove(el) { if (el && el.parentNode) { el.parentNode.removeChild(el); } }
 
   // ---- 목록 ----
-  function nextRecommended(progress) {
-    var all = TrainMissions.list(), i;
+  function nextRecommended(progress, age) {
+    var all = TrainMissions.list(age), i;
     for (i = 0; i < all.length; i++) { if (!progress[all[i].id]) { return all[i].id; } }
     return 0;
   }
   function cardHtml(m, stars) {
     var s = '', i, g = m.goals[0];
     for (i = 1; i <= 3; i++) { s += starSvg(i <= stars); }
-    return '<div class="ms-num">' + m.id + '</div><div class="ms-pic">' + goalHtml(g) + '</div><div class="ms-stars">' + s + '</div>';
+    return '<div class="ms-num">' + (m.id > AGE8_NUM_OFFSET ? m.id - AGE8_NUM_OFFSET : m.id) + '</div><div class="ms-pic">' + goalHtml(g) + '</div><div class="ms-stars">' + s + '</div>';
+  }
+  function fillGrid(grid, opt, age) {
+    var progress = opt.progress || {}, recommend = nextRecommended(progress, age);
+    grid.innerHTML = '';
+    TrainMissions.list(age).forEach(function (m) {
+      var card = make('ms-card' + (m.id === recommend ? ' ms-next' : ''), cardHtml(m, progress[m.id] || 0), grid);
+      onTap(card, function () { if (opt.onChoose) { opt.onChoose(m.id); } });
+    });
+  }
+  // 나이 탭: 글 대신 큰 숫자 하나. 눌린 탭은 진하게
+  function makeTabs(top, opt, grid) {
+    var tabs = make('ms-tabs', '', top), els = {};
+    AGES.forEach(function (age) {
+      els[age] = make('ms-btn ms-tab', '<span>' + age + '</span>', tabs);
+      onTap(els[age], function () {
+        AGES.forEach(function (a) { els[a].className = 'ms-btn ms-tab' + (a === age ? ' ms-tab-on' : ''); });
+        fillGrid(grid, opt, age);
+        if (opt.onAge) { opt.onAge(age); }
+      });
+    });
+    els[opt.age].className += ' ms-tab-on';
   }
   function open(opt) {
-    var progress = opt.progress || {}, recommend = nextRecommended(progress), top, grid;
+    var top, grid;
+    opt.age = opt.age === 8 ? 8 : 6;
     close();
     listEl = make('ms ms-list', '', opt.parent || document.body);
     top = make('ms-top', '', listEl);
     make('ms-btn ms-home', svg(OTHER_ICON.home), top);
     onTap(top.firstChild, function () { if (opt.onHome) { opt.onHome(); } });
     grid = make('ms-grid', '', listEl);
-    TrainMissions.list().forEach(function (m) {
-      var card = make('ms-card' + (m.id === recommend ? ' ms-next' : ''), cardHtml(m, progress[m.id] || 0), grid);
-      onTap(card, function () { if (opt.onChoose) { opt.onChoose(m.id); } });
-    });
+    makeTabs(top, opt, grid);
+    fillGrid(grid, opt, opt.age);
   }
   function close() {
     clearTimeout(timer);

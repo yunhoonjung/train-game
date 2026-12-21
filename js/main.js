@@ -1,13 +1,14 @@
 /* 앱 시작과 화면 전환(TrainApp): 첫 화면(home) <-> 놀이(play). 저장소 열기, 소리 첫 터치, 숨김/닫힘 처리.
    전역: window.TrainApp  공개: goHome()  store(시험용)
    의존: TrainStore, TrainBoards, TrainHome, TrainPlay, TrainSound, TrainMissions, TrainMissionUi
-   미션: 첫 화면 미션 버튼 -> 목록(TrainMissionUi.open) -> 미션 놀이(TrainPlay.open의 mission). 별은 meta.mis {번호: 별}에 큰 값만 남긴다.
+   미션: 첫 화면 미션 버튼 -> 목록(TrainMissionUi.open) -> 미션 놀이(TrainPlay.open의 mission). 별은 meta.mis {번호: 별}에 큰 값만 남긴다(6살 1~12, 8살 101~112).
    저장 칸 읽기 결과가 ok가 아니면(깨짐, 새 버전) 열지 않고 첫 화면에 남는다. 빈 칸이면 8자 판으로 새로 만든다. */
 (function () {
   'use strict';
 
   var DEFAULT_BOARD = 'eight';
   var store = null;
+  var missionAge = 6;     // 목록에서 마지막으로 고른 나이 탭(6 또는 8)
 
   function openStorage() {
     try { return window.localStorage; } catch (e) { return null; }
@@ -57,12 +58,14 @@
   function openMissionList() {
     TrainPlay.close();
     TrainHome.close();
-    TrainMissionUi.open({ progress: store.meta().mis || {}, onChoose: startMission, onHome: goHome });
+    TrainMissionUi.open({ age: missionAge, progress: store.meta().mis || {}, onChoose: startMission, onHome: goHome,
+      onAge: function (age) { missionAge = age; } });
   }
 
   function startMission(id) {
-    var m = TrainMissions.get(id), next = id + 1 <= TrainMissions.count() ? id + 1 : 0;
+    var m = TrainMissions.get(id), next = TrainMissions.get(id + 1) ? id + 1 : 0;
     if (!m) { return; }
+    missionAge = TrainMissions.ageOf(id);
     TrainPlay.close();
     TrainMissionUi.close();
     TrainPlay.open(null, { store: store, slot: store.meta().cur, onHome: openMissionList, mission: {

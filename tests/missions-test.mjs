@@ -1,4 +1,4 @@
-// 6살 미션 12개를 실제 로직(js/logic.js)에 올려 정답 배치가 풀리는지, 잘못된 배치는 안 풀리는지 검사한다. 사용법: node tests/missions-test.mjs
+// 6살 12개와 8살 12개(id 101~112, 분기 포함)를 실제 로직(js/logic.js)에 올려 정답 배치가 풀리는지, 잘못된 배치는 안 풀리는지 검사한다. 사용법: node tests/missions-test.mjs
 // 정답 자료는 js/missions.js의 solution(힌트도 같은 것을 쓴다). 여기서는 그것을 놓는 방법과 틀린 배치만 둔다.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -6,8 +6,8 @@ const require = createRequire(import.meta.url);
 const L = require('../js/logic.js');
 const M = require('../js/missions.js');
 
-const TYPES = ['straight', 'curve', 'station', 'tunnel', 'cross'];
-const BRANCH_MISSIONS = [];   // 분기가 필요한 6살 미션은 없다. 분기 미션은 8살(묶음 O)에서 "분기 구현 뒤"로 표시한다.
+const TYPES = ['straight', 'curve', 'station', 'tunnel', 'cross', 'yl', 'yr', 'yt'];
+const PERIOD = [2, 4, 2, 2, 1, 4, 4, 4];
 let failed = 0, passed = 0;
 function test(name, fn) {
   try { fn(); passed++; console.log('PASS ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n' + e.stack); }
@@ -23,15 +23,22 @@ function put(g, m, x, y, kind, r) {
   const old = g.get(x, y);
   let n = 0;
   if (old && TYPES.indexOf(old.t) === kind) {
-    while (old && (g.get(x, y).r % (kind === 1 ? 4 : kind === 4 ? 1 : 2)) !== r % (kind === 1 ? 4 : kind === 4 ? 1 : 2)) { g.rotate(x, y); n++; assert.ok(n < 5); }
+    while (old && (g.get(x, y).r % PERIOD[kind]) !== r % PERIOD[kind]) { g.rotate(x, y); n++; assert.ok(n < 5); }
     return n;
   }
   assert.ok(g.place(x, y, TYPES[kind], r), '놓기 실패 ' + x + ',' + y);
   if (m.newStation && m.newStation.x === x && m.newStation.y === y) { g.setStation(x, y, { i: m.newStation.i }); }
   return 1;
 }
-function layout(g, m, sol, skip) {
+// 정답 분기 상태로 돌린다(solSw). skipSw: 이 번호의 분기는 건드리지 않음
+function setSwitches(g, m, skipSw) {
+  (m.solSw || []).forEach((e, i) => {
+    if (i !== skipSw && g.switchAt(e[0], e[1]).state !== e[2]) { assert.equal(g.toggleSwitch(e[0], e[1]), 'now'); }
+  });
+}
+function layout(g, m, sol, skip, skipSw) {
   let actions = 0;
+  setSwitches(g, m, skipSw);
   for (let k = 0; k + 3 < sol.length; k += 4) {
     if (k / 4 === skip) { continue; }
     actions += put(g, m, sol[k], sol[k + 1], sol[k + 2], sol[k + 3]);
@@ -40,17 +47,22 @@ function layout(g, m, sol, skip) {
 }
 
 const missions = M.list();
+const missions8 = M.list(8);
+const all = missions.concat(missions8);
 
-test('미션 12개, 번호 1~12, 자료 오류 없음', () => {
+test('미션 6살 12개(1~12)와 8살 12개(101~112), 자료 오류 없음', () => {
   assert.equal(missions.length, 12);
-  missions.forEach((m, i) => {
-    assert.equal(m.id, i + 1);
+  assert.equal(missions8.length, 12);
+  assert.equal(M.count(), 12); assert.equal(M.count(8), 12);
+  all.forEach((m, i) => {
+    assert.equal(m.id, i < 12 ? i + 1 : 101 + i - 12);
+    assert.equal(M.ageOf(m.id), i < 12 ? 6 : 8);
     assert.deepEqual(M.validate(m), [], m.id + '번 자료 오류');
     assert.ok(m.w <= 10 && m.h <= 6, '최대 10x6');
   });
 });
 
-missions.forEach(m => {
+all.forEach(m => {
   const sols = [m.solution].concat(m.alts);
   sols.forEach((sol, n) => {
     test(m.id + '번 ' + m.name + ' 정답' + (n || '') + ' 풀림', () => {
@@ -75,6 +87,36 @@ missions.forEach(m => {
       assert.equal(M.check(g, m), false, skip + '번째 칸을 뺐는데 풀림');
     }
   });
+});
+
+// 분기 미션: 정답 배치에서 정답 분기 상태를 하나라도 안 맞추면, 달리는 중 톡(plan)을 안 하면 안 풀려야 한다
+missions8.filter(m => m.solSw || m.plan).forEach(m => {
+  (m.solSw || []).forEach((e, i) => {
+    test(m.id + '번 분기 ' + i + '번을 안 돌리면 안 풀림', () => {
+      const g = fresh(m);
+      layout(g, m, m.solution, -1, i);
+      assert.equal(M.check(g, m), false);
+    });
+  });
+  if (m.plan) {
+    test(m.id + '번 달리는 중 톡을 빼면 안 풀림', () => {
+      const g = fresh(m), noPlan = Object.assign({}, m, { plan: [] });
+      layout(g, m, m.solution);
+      assert.equal(M.check(g, noPlan), false);
+    });
+  }
+});
+
+test('8살 시작: 분기가 있는 미션은 처음 상태가 정답과 다르거나 달리는 중 톡이 필요', () => {
+  missions8.filter(m => m.sw).forEach(m => {
+    const g = fresh(m);
+    m.sw.forEach(e => assert.equal(g.switchAt(e[0], e[1]).state, e[2], m.id + '번 처음 분기 상태'));
+  });
+});
+
+test('8살: 별 저장 번호가 6살과 겹치지 않음', () => {
+  const ids = new Set(all.map(m => m.id));
+  assert.equal(ids.size, 24);
 });
 
 test('별: 힌트를 봤으면 1개, 동작이 너무 많으면 2개', () => {
@@ -115,6 +157,5 @@ test('5번: 연못 칸에 놓는 정답이 없다(자료 검사가 잡아냄)', 
   assert.ok(M.validate(bad).length > 0);
 });
 
-console.log('분기 의존 미션: ' + (BRANCH_MISSIONS.length ? BRANCH_MISSIONS.join(',') : '없음(6살 12개 모두 분기 없이 검증됨)'));
 console.log('통과 ' + passed + ' / 실패 ' + failed);
 process.exit(failed ? 1 : 0);

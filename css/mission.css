@@ -6,6 +6,12 @@
 .ms-btn { width: 9vh; height: 9vh; min-width: 56px; min-height: 56px; box-sizing: border-box; border-radius: 16px; border: 3px solid #b8741a; background: #ffb74d;
   display: flex; align-items: center; justify-content: center; padding: 6px; }
 .ms-btn svg { width: 100%; height: 100%; }
+/* 6살/8살 탭: 위 줄 가운데. 눌린 탭은 초록 */
+.ms-tabs { display: flex; margin: 0 auto; }
+.ms-tab { margin: 0 1.5vw; background: #fff3e0; font-size: 6vh; font-weight: bold; color: #8d6e4a; }
+.ms-tab span { line-height: 1; }
+.ms-tab-on { background: #43a047; border-color: #2e7d32; color: #fff; }
+.ms-top .ms-home { position: relative; z-index: 1; }
 .ms-pressed { -webkit-transform: scale(.93); transform: scale(.93); }
 
 .ms-grid { flex: 1; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; padding: 0 2vw 2vh; }
@@ -20,6 +26,7 @@
 @-webkit-keyframes ms-bounce { 0%, 100% { -webkit-transform: translateY(0); } 50% { -webkit-transform: translateY(-8px); } }
 @keyframes ms-bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
 @media (orientation: portrait) {
+  .ms-tab { font-size: 4.4vh; }
   .ms-card { width: 30%; margin: 1.5%; min-height: 15vh; }
   .ms-num { font-size: 3.4vh; }
   .ms-star { width: 4vh; }
