@@ -748,6 +748,7 @@
     if (S.hudReady) { return; }
     canvas = $('stage');
     TrainDraw.init(canvas);
+    if (TrainDraw.onReady) { TrainDraw.onReady(function () { if (S.opened) { wake(); } }); }
     S.input = TrainInput.create({
       viewW: window.innerWidth, viewH: window.innerHeight,
       dragIsTiny: function () { return S.drag.mode === 'endpoint' || S.strokeLays <= 1; },

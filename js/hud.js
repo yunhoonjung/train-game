@@ -1,25 +1,10 @@
-/* hud.js - M1(v9) 원-도크(One-Dock) HMI (CSS Grid/Flex, 4프로필, 안전마진).
+/* hud.js - 애플 아케이드 디오라마 원-도크(One-Dock) HMI (CSS Grid/Flex, 4프로필, 안전마진).
    전역 이름: TrainHud
-   공개 함수
-     init(rootEl, onCommand)  rootEl 안에 원-도크 버튼 층을 만든다. onCommand(name, arg)는 버튼이 눌릴 때 부른다.
-     setState(obj)            바뀐 값만 반영. 키: tool('draw'|'piece'|'erase'), piece, train, running(bool),
-                              canUndo(bool), canRedo(bool), canErase(bool), dir(1|-1), speed('slow'|'fast'),
-                              sound(비트 1 효과음, 2 배경음), hand(bool), following(bool), warn(bool),
-                              mission(bool), missionId(번호), missionAge(6|8),
-                              budget({rail,obj,railMax,objMax}|null), busy(bool), pieces([]), trains([])
-     shake(name, kind)        명령 이름의 버튼을 흔들어 "지금은 못 한다"를 알린다.
-     hint('budget')           보급 버튼 위를 톡톡 누르는 손가락 그림을 2회 보인다.
-     flash(kind) / full(kind) kind 'rail'|'obj'. 번쩍임 / 가득 흔들림.
-     defaultPieces()          기본 조각 이름 목록(복사본).
-     collapse()               펼친 팝오버를 모두 닫는다.
-     detectProfile(vw, vh)    4프로필('phone-landscape'|'phone-portrait'|'tablet-landscape'|'tablet-portrait') 판별.
-     layout(wPx, hPx)         프로필과 와이드폰 마진을 동기화하고 { top, bottom, big, profile, bezelX, bezelBottom, edgeX, edgeY } 반환.
-     config.drawMode          연필/손바닥 모드 여부(?draw=1 시험용).
+   공개 함수: init, setState, shake, hint, flash, full, collapse, layout, detectProfile, defaultPieces, config.
    의존 모듈: 없음(css/hud.css, css/style.css). ES5 문법. */
 var TrainHud = (function () {
   'use strict';
 
-  // ---- 기준값 ----
   var DRAW_MODE_ENABLED = false;
   var config = { drawMode: DRAW_MODE_ENABLED || /[?&]draw=1(&|$)/.test((window.location && window.location.search) || '') };
   var PRESS_MAX_MS = 600;
@@ -27,9 +12,9 @@ var TrainHud = (function () {
   var CAM_HOLD_MS = 350;
   var SLOP_PX = 12;
   var SHAKE_MS = 280;
-  var BUDGET_SCALE = [1.28, 1.24, 1.20, 1.16, 1.12, 1.08];
+  var BUDGET_SCALE = [1.22, 1.18, 1.15, 1.12, 1.09, 1.06];
   var BUDGET_FLASH_MAX_REMAIN = 5;
-  var FLASH_ADD = 0.08, FLASH_MAX = 1.35, FLASH_UP_MS = 150, FLASH_DOWN_MS = 250, FLASH_TOTAL_MS = 400;
+  var FLASH_ADD = 0.08, FLASH_MAX = 1.30, FLASH_UP_MS = 150, FLASH_DOWN_MS = 250, FLASH_TOTAL_MS = 400;
   var BUDGET_SHORT_MS = 300, BUDGET_SHORT_GAP_MS = 600, BUDGET_FULL_MS = 250, HINT_MS = 3400;
   var DEFAULT_PIECES = ['smart', 'straight', 'curve', 'cross', 'station', 'tunnel', 'mu'];
   var DEFAULT_TRAINS = ['steam', 'diesel', 'fast'];
@@ -46,55 +31,80 @@ var TrainHud = (function () {
   var BIG_MIN_W = 900, BIG_MIN_H = 500;
   var SAFE_TOP_MIN = 8, TOP_BAR_H = 44;
 
-  // ---- SVG 아이콘 (48x48) ----
+  // ---- 3D 토이 PNG 매핑 (실패 시 아래 SVG 폴백 자동 노출) ----
+  var PNG_ICONS = {
+    home: './assets/ico-home.png',
+    school: './assets/ico-school.png',
+    bgm: './assets/ico-music.png',
+    smart: './assets/ico-rail.png',
+    rails: './assets/ico-rail.png',
+    special: './assets/ico-special.png',
+    mu: './assets/ico-special.png',
+    station: './assets/ico-deco.png',
+    objs: './assets/ico-deco.png',
+    tunnel: './assets/obj-tunnel.png',
+    erase: './assets/ico-erase.png',
+    undo: './assets/ico-undo.png',
+    redo: './assets/ico-undo.png'
+  };
+
   function trk(d) {
-    return '<path d="' + d + '" fill="none" stroke="#6d4c2f" stroke-width="10"/>' +
-      '<path d="' + d + '" fill="none" stroke="#a9795a" stroke-width="7"/>' +
-      '<path d="' + d + '" fill="none" stroke="#cfd8dc" stroke-width="2.5"/>';
+    return '<path d="' + d + '" fill="none" stroke="#8d623b" stroke-width="10" stroke-linecap="round"/>' +
+      '<path d="' + d + '" fill="none" stroke="#c89a6c" stroke-width="7" stroke-linecap="round"/>' +
+      '<path d="' + d + '" fill="none" stroke="#dfe6ec" stroke-width="2.5" stroke-linecap="round"/>';
   }
   function tile(inner) {
-    return '<rect x="3" y="3" width="42" height="42" rx="7" fill="#6aae5b"/><rect x="3" y="3" width="40" height="40" rx="7" fill="#9bdc86"/>' + inner;
+    return '<rect x="3" y="3" width="42" height="42" rx="10" fill="#82c96e"/><rect x="3" y="3" width="40" height="40" rx="10" fill="#a8e090"/>' + inner;
   }
   var ST = 'M3 24H45';
   var ICONS = {
-    home: '<path d="M6 24L24 8l18 16" fill="none" stroke="#546e7a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 22v18h24V22L24 11z" fill="#8d6e4a"/><path d="M11 21v17h10V28h4v10h10V21L24 10z" fill="#ffc76b"/><rect x="21" y="28" width="6" height="10" fill="#8d6e4a"/>',
-    gallery: '<rect x="5" y="9" width="38" height="31" rx="4" fill="#8d6e4a"/><rect x="5" y="7" width="38" height="31" rx="4" fill="#ffc76b"/><rect x="10" y="12" width="28" height="21" rx="2" fill="#bfe6ff"/><path d="M10 33l8-10 6 6 5-5 9 9z" fill="#7cc36b"/><circle cx="31" cy="18" r="3" fill="#ffd740"/>',
-    'new': '<path d="M11 6h18l9 9v28H11z" fill="#90a4ae"/><path d="M10 5h18l9 9v28H10z" fill="#fff" stroke="#78909c" stroke-width="2" stroke-linejoin="round"/><path d="M28 5v9h9" fill="#e3edf4" stroke="#78909c" stroke-width="2"/><circle cx="24" cy="30" r="9" fill="#2e7d32"/><circle cx="23" cy="29" r="9" fill="#66bb6a"/><path d="M23 24v10M18 29h10" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/>',
-    clear: '<path d="M13 17h22l-2 23H15z" fill="#607d8b"/><path d="M12 15h22l-2 23H14z" fill="#b0bec5" stroke="#455a64" stroke-width="2.5" stroke-linejoin="round"/><path d="M9 15h28M19 15v-4h10v4" fill="none" stroke="#455a64" stroke-width="3" stroke-linecap="round"/><path d="M19 20v13M26 20v13" stroke="#eceff1" stroke-width="3" stroke-linecap="round"/>',
-    sound: '<path d="M7 19h8l10-8v26l-10-8H7z" fill="#546e7a"/><path d="M6 18h8l10-8v26l-10-8H6z" fill="#42a5f5" stroke="#1565c0" stroke-width="2" stroke-linejoin="round"/><path d="M30 17c3 4 3 10 0 14M35 12c6 7 6 17 0 24" fill="none" stroke="#1565c0" stroke-width="3.5" stroke-linecap="round"/>',
-    bgm: '<path d="M19 10l20-4v26" fill="none" stroke="#6a1b9a" stroke-width="4" stroke-linejoin="round"/><path d="M19 10v26" stroke="#6a1b9a" stroke-width="4"/><ellipse cx="14" cy="37" rx="7" ry="5.5" fill="#6a1b9a"/><ellipse cx="34" cy="33" rx="7" ry="5.5" fill="#6a1b9a"/><ellipse cx="13" cy="36" rx="6" ry="4.5" fill="#ba68c8"/><ellipse cx="33" cy="32" rx="6" ry="4.5" fill="#ba68c8"/>',
-    goTrain: '<path d="M4 15V4h11M44 15V4H33M4 33v11h11M44 33v11H33" fill="none" stroke="#546e7a" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/><rect x="12" y="17" width="24" height="15" rx="3" fill="#b71c1c"/><rect x="11" y="16" width="24" height="15" rx="3" fill="#ef5350"/><rect x="15" y="12" width="10" height="5" fill="#455a64"/><circle cx="17" cy="33" r="3.5" fill="#37474f"/><circle cx="30" cy="33" r="3.5" fill="#37474f"/>',
-    goStation: '<path d="M4 15V4h11M44 15V4H33M4 33v11h11M44 33v11H33" fill="none" stroke="#546e7a" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/><rect x="12" y="20" width="24" height="14" fill="#ffe0a3"/><path d="M9 21l15-10 15 10z" fill="#e53935"/><path d="M9 21l15-10 5 3.5-14 9.5z" fill="#ff8a80"/><rect x="21" y="26" width="6" height="8" fill="#8d6e4a"/>',
-    viewAll: '<path d="M6 17V6h11M42 17V6H31M6 31v11h11M42 31v11H31" fill="none" stroke="#546e7a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><rect x="14" y="15" width="20" height="18" rx="3" fill="#7cc36b" stroke="#2e7d32" stroke-width="2.5"/><path d="M17 28l5-6 4 4 3-3 4 5z" fill="#c8e6a0"/>',
-    hand: '<path d="M14 24V12a3 3 0 016 0v9M20 21V8a3 3 0 016 0v13M26 21V10a3 3 0 016 0v14M32 24v-8a3 3 0 016 0v14c0 8-5 14-13 14-6 0-10-3-13-8l-6-9a3 3 0 015-3l4 5" fill="#ffcc99" stroke="#a1662f" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>',
-    draw: '<path d="M5 36C14 36 14 16 24 16S34 36 43 36" fill="none" stroke="#6d4c2f" stroke-width="10" stroke-linecap="round"/><path d="M5 36C14 36 14 16 24 16S34 36 43 36" fill="none" stroke="#cfd8dc" stroke-width="3" stroke-linecap="round"/><path d="M33 4l10 10-14 14-11 2 2-11z" fill="#ffd740" stroke="#455a64" stroke-width="2.5" stroke-linejoin="round"/><path d="M33 8l5 5" stroke="#fff6c4" stroke-width="2.5"/>',
-    erase: '<path d="M8 32L26 11l14 12-14 17H14z" fill="#ad1457"/><path d="M7 30L25 9l14 12-14 17H13z" fill="#f48fb1" stroke="#ad1457" stroke-width="2.5" stroke-linejoin="round"/><path d="M18 16l15 13" stroke="#ad1457" stroke-width="2.5"/><rect x="11" y="41" width="28" height="4" rx="2" fill="#90a4ae"/>',
-    undo: '<path d="M16 8L7 17l9 9" fill="none" stroke="#0d47a1" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 17h20a10 10 0 010 20h-8" fill="none" stroke="#0d47a1" stroke-width="7" stroke-linecap="round"/><path d="M16 8L7 17l9 9" fill="none" stroke="#42a5f5" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 17h20a10 10 0 010 20h-8" fill="none" stroke="#42a5f5" stroke-width="4" stroke-linecap="round"/>',
-    redo: '<path d="M32 8l9 9-9 9" fill="none" stroke="#0d47a1" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><path d="M40 17H20a10 10 0 000 20h8" fill="none" stroke="#0d47a1" stroke-width="7" stroke-linecap="round"/><path d="M32 8l9 9-9 9" fill="none" stroke="#42a5f5" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M40 17H20a10 10 0 000 20h8" fill="none" stroke="#42a5f5" stroke-width="4" stroke-linecap="round"/>',
-    dir: '<path d="M4 24h32M28 12l14 12-14 12z" fill="#e65100" stroke="#e65100" stroke-width="3" stroke-linejoin="round"/><path d="M4 22h30M27 13l12 11" fill="none" stroke="#ffcc80" stroke-width="2.5" stroke-linecap="round"/>',
-    go: '<circle cx="25" cy="26" r="21" fill="#1b5e20"/><circle cx="24" cy="24" r="21" fill="#43a047"/><path d="M5 20A20 20 0 0129 4" fill="none" stroke="#a5d6a7" stroke-width="3" stroke-linecap="round"/><path d="M19 12l17 12-17 12z" fill="#fff"/>',
-    stop: '<circle cx="25" cy="26" r="21" fill="#7f0000"/><circle cx="24" cy="24" r="21" fill="#e53935"/><path d="M5 20A20 20 0 0129 4" fill="none" stroke="#ff8a80" stroke-width="3" stroke-linecap="round"/><rect x="14" y="14" width="20" height="20" rx="3" fill="#fff"/>',
-    speedSlow: '<ellipse cx="22" cy="28" rx="16" ry="12" fill="#2e7d32"/><ellipse cx="21" cy="26" rx="16" ry="12" fill="#66bb6a" stroke="#2e7d32" stroke-width="2.5"/><path d="M13 24l5-4 5 4-3 5h-6zM24 24l5-4 4 4M19 29l-5 5M29 29l3 4" fill="none" stroke="#2e7d32" stroke-width="2"/><circle cx="41" cy="25" r="5" fill="#9ccc65" stroke="#2e7d32" stroke-width="2"/><circle cx="43" cy="24" r="1.2" fill="#000"/><rect x="10" y="36" width="6" height="7" rx="2" fill="#9ccc65"/><rect x="27" y="36" width="6" height="7" rx="2" fill="#9ccc65"/>',
-    speedFast: '<ellipse cx="22" cy="31" rx="14" ry="9" fill="#a1887f"/><ellipse cx="21" cy="30" rx="14" ry="9" fill="#efebe9" stroke="#8d6e63" stroke-width="2.5"/><path d="M30 24l7-18a3 3 0 015 2l-3 17M34 25l10-12a3 3 0 014 3l-8 13" fill="#efebe9" stroke="#8d6e63" stroke-width="2.5" stroke-linejoin="round"/><circle cx="35" cy="31" r="1.6" fill="#000"/><circle cx="8" cy="30" r="3.5" fill="#fff" stroke="#8d6e63" stroke-width="2"/><path d="M2 20h6M0 26h5" stroke="#90a4ae" stroke-width="2.5" stroke-linecap="round"/>',
-    horn: '<path d="M6 25c0-3 3-5 6-5h11l14-9v26l-14-9H12c-3 0-6-2-6-5z" fill="#ffb300" stroke="#8d5200" stroke-width="2.5" stroke-linejoin="round"/><path d="M39 16c4 4 4 12 0 16M43 12c5 6 5 18 0 24" fill="none" stroke="#e65100" stroke-width="3" stroke-linecap="round"/><circle cx="11" cy="24" r="2.5" fill="#fff8e1"/>',
-    follow: '<circle cx="22" cy="24" r="14" fill="#e3f2fd" stroke="#1565c0" stroke-width="3"/><circle cx="22" cy="24" r="5" fill="#1e88e5"/><path d="M22 4v6M22 38v6M2 24h6M36 24h6" stroke="#1565c0" stroke-width="3.5" stroke-linecap="round"/><rect x="15" y="19" width="14" height="9" rx="2" fill="#e53935"/><circle cx="18" cy="29" r="2" fill="#263238"/><circle cx="26" cy="29" r="2" fill="#263238"/>',
-    steam: '<rect x="4" y="21" width="36" height="14" rx="3" fill="#212121"/><rect x="3" y="20" width="26" height="14" rx="3" fill="#455a64"/><rect x="29" y="12" width="12" height="22" rx="2" fill="#e53935"/><rect x="31" y="15" width="7" height="7" fill="#bbdefb"/><rect x="7" y="11" width="7" height="10" fill="#37474f"/><path d="M4 11h13l-2-3H6z" fill="#37474f"/><circle cx="12" cy="37" r="5.5" fill="#b71c1c" stroke="#212121" stroke-width="2"/><circle cx="31" cy="37" r="5.5" fill="#b71c1c" stroke="#212121" stroke-width="2"/><path d="M5 5c3-3 5 0 3 2" fill="none" stroke="#b0bec5" stroke-width="3" stroke-linecap="round"/>',
-    diesel: '<rect x="4" y="17" width="40" height="19" rx="4" fill="#0d47a1"/><rect x="3" y="15" width="40" height="19" rx="4" fill="#1e88e5"/><rect x="7" y="19" width="8" height="8" rx="1" fill="#e3f2fd"/><rect x="18" y="19" width="8" height="8" rx="1" fill="#e3f2fd"/><rect x="29" y="19" width="10" height="10" rx="1" fill="#fff59d"/><rect x="3" y="29" width="40" height="3" fill="#ffca28"/><circle cx="12" cy="37" r="4.5" fill="#37474f"/><circle cx="34" cy="37" r="4.5" fill="#37474f"/>',
-    fast: '<path d="M3 34V24C3 16 10 12 22 12h14c6 0 10 10 11 22z" fill="#9e9e9e"/><path d="M2 33V23C2 15 9 11 21 11h14c6 0 10 10 11 22z" fill="#fafafa" stroke="#9e9e9e" stroke-width="2" stroke-linejoin="round"/><path d="M33 13c5 0 8 7 9 14H29V13z" fill="#455a64"/><rect x="2" y="27" width="44" height="4" fill="#e53935"/><circle cx="13" cy="36" r="4" fill="#37474f"/><circle cx="35" cy="36" r="4" fill="#37474f"/>',
+    home: '<path d="M6 24L24 8l18 16" fill="none" stroke="#5d4e3e" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><path d="M11 21v17h10V28h6v10h10V21L24 10z" fill="#e5534b"/><rect x="21" y="28" width="6" height="10" fill="#8d6e4a"/>',
+    gallery: '<rect x="5" y="7" width="38" height="33" rx="6" fill="#fff4d6" stroke="#b0895a" stroke-width="2.5"/><rect x="10" y="12" width="28" height="21" rx="3" fill="#cbeaff"/><path d="M10 33l8-10 6 6 5-5 9 9z" fill="#7cc36b"/><circle cx="31" cy="18" r="3" fill="#ffd54f"/>',
+    'new': '<path d="M10 6h18l10 10v26H10z" fill="#fff" stroke="#8c7b68" stroke-width="2.5" stroke-linejoin="round"/><path d="M28 6v10h10" fill="#efe6d5" stroke="#8c7b68" stroke-width="2.5"/><circle cx="24" cy="30" r="9" fill="#28b463"/><path d="M24 25v10M19 30h10" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/>',
+    clear: '<path d="M13 15h22l-2 24H15z" fill="#cfd8dc" stroke="#546e7a" stroke-width="2.5" stroke-linejoin="round"/><path d="M9 15h30M19 15v-4h10v4" fill="none" stroke="#546e7a" stroke-width="3" stroke-linecap="round"/><path d="M19 21v12M24 21v12M29 21v12" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>',
+    sound: '<path d="M7 18h8l10-8v28l-10-8H7z" fill="#42a5f5" stroke="#1e6bb8" stroke-width="2" stroke-linejoin="round"/><path d="M30 17c3 4 3 10 0 14M35 12c6 7 6 17 0 24" fill="none" stroke="#1e6bb8" stroke-width="3.5" stroke-linecap="round"/>',
+    bgm: '<path d="M19 10l20-4v26" fill="none" stroke="#8e44ad" stroke-width="4" stroke-linejoin="round"/><path d="M19 10v26" stroke="#8e44ad" stroke-width="4"/><ellipse cx="13" cy="36" rx="6" ry="4.5" fill="#ab47bc"/><ellipse cx="33" cy="32" rx="6" ry="4.5" fill="#ab47bc"/>',
+    goTrain: '<path d="M5 15V5h10M43 15V5H33M5 33v10h10M43 33v10H33" fill="none" stroke="#5d4e3e" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/><rect x="12" y="17" width="24" height="14" rx="4" fill="#e5534b"/><rect x="15" y="12" width="10" height="6" rx="2" fill="#455a64"/><circle cx="17" cy="33" r="3.5" fill="#37474f"/><circle cx="30" cy="33" r="3.5" fill="#37474f"/>',
+    goStation: '<path d="M5 15V5h10M43 15V5H33M5 33v10h10M43 33v10H33" fill="none" stroke="#5d4e3e" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/><rect x="12" y="21" width="24" height="13" rx="2" fill="#fff0cc"/><path d="M9 22l15-11 15 11z" fill="#e5534b"/><rect x="21" y="26" width="6" height="8" fill="#8d6e4a"/>',
+    viewAll: '<path d="M6 17V6h11M42 17V6H31M6 31v11h11M42 31v11H31" fill="none" stroke="#5d4e3e" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><rect x="14" y="15" width="20" height="18" rx="4" fill="#88cf76" stroke="#2e7d32" stroke-width="2.5"/><path d="M17 28l5-6 4 4 3-3 4 5z" fill="#d7f2c2"/>',
+    hand: '<path d="M14 24V12a3 3 0 016 0v9M20 21V8a3 3 0 016 0v13M26 21V10a3 3 0 016 0v14M32 24v-8a3 3 0 016 0v14c0 8-5 14-13 14-6 0-10-3-13-8l-6-9a3 3 0 015-3l4 5" fill="#ffd9b3" stroke="#a1662f" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>',
+    draw: '<path d="M5 36C14 36 14 16 24 16S34 36 43 36" fill="none" stroke="#8d6e4a" stroke-width="10" stroke-linecap="round"/><path d="M5 36C14 36 14 16 24 16S34 36 43 36" fill="none" stroke="#dfe6ec" stroke-width="3" stroke-linecap="round"/><path d="M33 4l10 10-14 14-11 2 2-11z" fill="#ffd54f" stroke="#5d4e3e" stroke-width="2.5" stroke-linejoin="round"/>',
+    erase: '<path d="M8 31L26 10l14 12-14 17H14z" fill="#f48fb1" stroke="#c2185b" stroke-width="2.5" stroke-linejoin="round"/><path d="M18 16l15 13" stroke="#c2185b" stroke-width="2.5"/><rect x="11" y="40" width="28" height="4" rx="2" fill="#b0bec5"/>',
+    undo: '<path d="M16 9L7 18l9 9" fill="none" stroke="#2d72b8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 18h20a10 10 0 010 20h-8" fill="none" stroke="#2d72b8" stroke-width="6" stroke-linecap="round"/>',
+    redo: '<path d="M32 9l9 9-9 9" fill="none" stroke="#2d72b8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><path d="M40 18H20a10 10 0 000 20h8" fill="none" stroke="#2d72b8" stroke-width="6" stroke-linecap="round"/>',
+    dir: '<path d="M6 24h30M27 13l13 11-13 11z" fill="#e67e22" stroke="#e67e22" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>',
+    go: '<path d="M17 11l20 13-20 13z" fill="#ffffff" stroke="#ffffff" stroke-width="3" stroke-linejoin="round"/>',
+    stop: '<rect x="14" y="14" width="20" height="20" rx="4" fill="#ffffff"/>',
+    speedSlow: '<ellipse cx="21" cy="27" rx="16" ry="11" fill="#66bb6a" stroke="#2e7d32" stroke-width="2.5"/><path d="M13 24l5-4 5 4-3 5h-6z" fill="none" stroke="#2e7d32" stroke-width="2"/><circle cx="40" cy="25" r="5" fill="#9ccc65" stroke="#2e7d32" stroke-width="2"/><circle cx="42" cy="24" r="1.2" fill="#000"/>',
+    speedFast: '<ellipse cx="21" cy="30" rx="14" ry="9" fill="#fff8ef" stroke="#8d6e63" stroke-width="2.5"/><path d="M30 24l7-17a3 3 0 015 2l-3 16M34 25l10-12a3 3 0 014 3l-8 13" fill="#fff8ef" stroke="#8d6e63" stroke-width="2.5" stroke-linejoin="round"/><circle cx="35" cy="31" r="1.6" fill="#000"/><path d="M2 20h6M0 26h5" stroke="#90a4ae" stroke-width="2.5" stroke-linecap="round"/>',
+    horn: '<path d="M6 25c0-3 3-5 6-5h11l14-9v26l-14-9H12c-3 0-6-2-6-5z" fill="#ffb300" stroke="#9a5c00" stroke-width="2.5" stroke-linejoin="round"/><path d="M39 16c4 4 4 12 0 16M43 12c5 6 5 18 0 24" fill="none" stroke="#e65100" stroke-width="3" stroke-linecap="round"/>',
+    follow: '<circle cx="22" cy="24" r="14" fill="#e3f2fd" stroke="#1e6bb8" stroke-width="3"/><path d="M22 4v6M22 38v6M2 24h6M36 24h6" stroke="#1e6bb8" stroke-width="3.5" stroke-linecap="round"/><rect x="15" y="19" width="14" height="9" rx="2.5" fill="#e5534b"/><circle cx="18" cy="29" r="2" fill="#263238"/><circle cx="26" cy="29" r="2" fill="#263238"/>',
+    steam: '<rect x="3" y="20" width="26" height="14" rx="4" fill="#e5534b"/><rect x="28" y="12" width="13" height="22" rx="3" fill="#fff5e0" stroke="#c62828" stroke-width="2"/><rect x="7" y="11" width="7" height="10" rx="2" fill="#455a64"/><circle cx="12" cy="36" r="5" fill="#c62828" stroke="#37474f" stroke-width="2"/><circle cx="31" cy="36" r="5" fill="#c62828" stroke="#37474f" stroke-width="2"/>',
+    diesel: '<rect x="3" y="15" width="42" height="19" rx="5" fill="#1e88e5"/><rect x="7" y="19" width="8" height="8" rx="1.5" fill="#e3f2fd"/><rect x="18" y="19" width="8" height="8" rx="1.5" fill="#e3f2fd"/><rect x="29" y="19" width="10" height="10" rx="1.5" fill="#fff59d"/><rect x="3" y="29" width="42" height="3" fill="#ffca28"/><circle cx="12" cy="36" r="4.5" fill="#37474f"/><circle cx="34" cy="36" r="4.5" fill="#37474f"/>',
+    fast: '<path d="M2 33V23C2 15 9 11 21 11h14c6 0 10 10 11 22z" fill="#fafafa" stroke="#90a4ae" stroke-width="2" stroke-linejoin="round"/><path d="M33 13c5 0 8 7 9 14H29V13z" fill="#455a64"/><rect x="2" y="27" width="44" height="4" fill="#e5534b"/><circle cx="13" cy="36" r="4" fill="#37474f"/><circle cx="35" cy="36" r="4" fill="#37474f"/>',
     smart: tile(trk('M3 31H21A14 14 0 0 0 35 17V3') + '<path d="M14 7l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#ffd54f" stroke="#b8741a" stroke-width="1.5" stroke-linejoin="round"/>'),
     straight: tile(trk(ST)),
     curve: tile(trk('M3 24A21 21 0 0 1 24 45')),
     cross: tile(trk(ST) + trk('M24 3V45')),
-    station: tile(trk(ST) + '<rect x="12" y="6" width="24" height="11" fill="#ffe0a3" stroke="#8d6e4a" stroke-width="1.5"/><path d="M9 7l15-5 15 5z" fill="#e53935"/>'),
-    tunnel: tile(trk(ST) + '<path d="M8 33V20a16 14 0 0132 0v13z" fill="#78909c" stroke="#455a64" stroke-width="2"/><path d="M16 33V22a8 8 0 0116 0v11z" fill="#263238"/>'),
-    objs: '<rect x="2" y="23" width="25" height="20" rx="2" fill="#ffe0a3" stroke="#8d6e4a" stroke-width="2"/><path d="M0 25L14.5 6 29 25z" fill="#d32f2f" stroke="#8e1b1b" stroke-width="2" stroke-linejoin="round"/><path d="M5 23L14 11 17 15z" fill="#ff8a80"/><rect x="11" y="31" width="7" height="12" fill="#8d6e4a"/><rect x="4" y="28" width="5" height="5" fill="#bbdefb"/><rect x="20" y="28" width="5" height="5" fill="#bbdefb"/><path d="M30 43V30a8.5 8.5 0 0117 0v13z" fill="#78909c" stroke="#37474f" stroke-width="2"/><path d="M34 43V31a4.5 4.5 0 019 0v12z" fill="#263238"/>',
+    station: tile(trk(ST) + '<rect x="12" y="6" width="24" height="11" rx="2" fill="#ffe0a3" stroke="#8d6e4a" stroke-width="1.5"/><path d="M9 7l15-5 15 5z" fill="#e5534b"/>'),
+    tunnel: tile(trk(ST) + '<path d="M8 33V20a16 14 0 0132 0v13z" fill="#8fa3ad" stroke="#455a64" stroke-width="2"/><path d="M16 33V22a8 8 0 0116 0v11z" fill="#263238"/>'),
+    objs: '<rect x="3" y="22" width="24" height="20" rx="3" fill="#ffe5b4" stroke="#8d6e4a" stroke-width="2"/><path d="M1 24L15 7l14 17z" fill="#e5534b"/><rect x="11" y="30" width="7" height="12" fill="#8d6e4a"/><path d="M30 42V30a8 8 0 0116 0v12z" fill="#88c973" stroke="#4d8f44" stroke-width="2"/>',
     rails: trk('M2 36H24') + trk('M24 36A17 17 0 0 0 41 19'),
-    music: tile(trk(ST) + '<path d="M20 20V7l12-3v12" fill="none" stroke="#6a1b9a" stroke-width="3"/><ellipse cx="17" cy="21" rx="4.5" ry="3.5" fill="#8e24aa"/><ellipse cx="29" cy="17" rx="4.5" ry="3.5" fill="#8e24aa"/>'),
+    special: tile(trk(ST) + '<rect x="10" y="13" width="5" height="22" rx="2" fill="#ff595e"/><rect x="18" y="14" width="5" height="20" rx="2" fill="#ffca3a"/><rect x="26" y="15" width="5" height="18" rx="2" fill="#8ac926"/><rect x="34" y="16" width="5" height="16" rx="2" fill="#36c5f0"/>'),
+    music: tile(trk(ST) + '<path d="M20 20V7l12-3v12" fill="none" stroke="#8e24aa" stroke-width="3"/><ellipse cx="17" cy="21" rx="4.5" ry="3.5" fill="#8e24aa"/><ellipse cx="29" cy="17" rx="4.5" ry="3.5" fill="#8e24aa"/>'),
     free: '<path d="M8 32c6-12 26-12 32 0" fill="none" stroke="#558b2f" stroke-width="5" stroke-linecap="round"/><circle cx="24" cy="18" r="10" fill="#8bc34a" stroke="#33691e" stroke-width="2.5"/><path d="M19 18l4 4 7-7" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>',
-    school: '<path d="M24 6l5 11 12 2-9 8 2 12-10-6-10 6 2-12-9-8 12-2z" fill="#fdd835" stroke="#b8741a" stroke-width="2.5" stroke-linejoin="round"/>'
+    school: '<path d="M24 6l5 11 12 2-9 8 2 12-10-6-10 6 2-12-9-8 12-2z" fill="#ffd54f" stroke="#d48817" stroke-width="2.5" stroke-linejoin="round"/>'
   };
   ICONS.mu = ICONS.music;
-  function svg(key) { return '<svg viewBox="0 0 48 48">' + (ICONS[key] || ICONS.straight) + '</svg>'; }
+
+  function iconHtml(key) {
+    var png = PNG_ICONS[key];
+    var svgEl = '<svg viewBox="0 0 48 48"' + (png ? ' style="display:none"' : '') + '>' + (ICONS[key] || ICONS.straight) + '</svg>';
+    if (png) {
+      return '<img class="hud-img" src="' + png + '" alt="" onerror="this.style.display=\'none\';if(this.nextSibling)this.nextSibling.style.display=\'block\';">' + svgEl;
+    }
+    return svgEl;
+  }
 
   // ---- 상태 ----
   var root = null, layer = null, onCommand = null;
@@ -107,7 +117,7 @@ var TrainHud = (function () {
     dir: 1, speed: 'slow', sound: 3, hand: false, following: false, warn: false,
     mission: false, missionId: 0, missionAge: 0, busy: false
   };
-  var lastRailPiece = 'smart', lastSpecialPiece = 'cross', lastDecoPiece = 'station';
+  var lastRailPiece = 'smart', lastSpecialPiece = 'special', lastDecoPiece = 'station';
   var pieceNames = DEFAULT_PIECES.slice(), trainNames = DEFAULT_TRAINS.slice();
   var railCards = [], specialCards = [], decoCards = [], trainCards = [];
   var btns = {}, pops = {}, cells = {}, hintEl = null;
@@ -124,15 +134,14 @@ var TrainHud = (function () {
     if (has !== !!on) { if (on) { el.classList.add(cls); } else { el.classList.remove(cls); } }
   }
 
-  // ---- 프로필 판별 ----
   function detectProfile(vw, vh) {
     if (vw > vh && vh <= 540) { return 'phone-landscape'; }
     if (vw <= 600 && vh >= vw) { return 'phone-portrait'; }
-    if (vw > vh && vh > 540) { return 'tablet-landscape'; }
+    if (vw > hSafe(vh) && vh > 540) { return 'tablet-landscape'; }
     return 'tablet-portrait';
   }
+  function hSafe(vh) { return vh; }
 
-  // ---- 버튼 생성 및 입력 ----
   function makeBtn(name, iconKey, arg, parent, extraCls) {
     var b = { name: name, arg: arg, el: mk('div', 'hud-b' + (extraCls ? ' ' + extraCls : ''), parent), face: null, icon: null, iconKey: '' };
     b.face = mk('div', 'hud-face', b.el);
@@ -142,7 +151,7 @@ var TrainHud = (function () {
     setIcon(b, iconKey);
     return b;
   }
-  function setIcon(b, key) { if (b && b.icon && b.iconKey !== key) { b.iconKey = key; b.icon.innerHTML = svg(key); } }
+  function setIcon(b, key) { if (b && b.icon && b.iconKey !== key) { b.iconKey = key; b.icon.innerHTML = iconHtml(key); } }
   function addPopDot(b) { b.dot = mk('span', 'hud-pop-dot', b.el); }
 
   function inSlop(el, x, y) {
@@ -218,7 +227,6 @@ var TrainHud = (function () {
       });
   }
 
-  // ---- 팝오버 열기/닫기 ----
   function syncPops() {
     var k;
     for (k in pops) {
@@ -230,7 +238,6 @@ var TrainHud = (function () {
   function togglePop(key) { openKey = (openKey === key) ? '' : key; syncPops(); syncView(); }
   function collapse() { if (openKey !== '') { openKey = ''; syncPops(); syncView(); } }
 
-  // ---- 보급 필 (레일 / 물건) ----
   function budgetBase(remain) { return remain >= 6 ? 1 : BUDGET_SCALE[Math.max(0, remain)]; }
   function setScale(c, scale, ms) {
     var t = 'scale(' + scale + ')', tr = ms + 'ms ease-out';
@@ -257,7 +264,7 @@ var TrainHud = (function () {
     c.num = mk('div', 'hud-cnum', c.fx);
     c.star = mk('div', 'hud-cstar', c.fx);
     c.el.setAttribute('role', 'button'); c.el.setAttribute('aria-label', 'quiz ' + kind);
-    c.icon.innerHTML = svg(iconKey); c.star.innerHTML = '&#9733;'; c.ask.innerHTML = '?';
+    c.icon.innerHTML = iconHtml(iconKey); c.star.innerHTML = '&#9733;'; c.ask.innerHTML = '?';
     bindPress(c, function () {
       collapse();
       if (c.max > 0 && c.remain >= c.max) { full(kind); return; }
@@ -318,11 +325,10 @@ var TrainHud = (function () {
   }
   function hint(kind) {
     if (kind !== 'budget' || !supplyEl || supplyEl.classList.contains('hud-gone')) { return; }
-    if (!hintEl) { hintEl = mk('div', 'hud-finger', supplyEl); hintEl.innerHTML = svg('hand'); }
+    if (!hintEl) { hintEl = mk('div', 'hud-finger', supplyEl); hintEl.innerHTML = iconHtml('hand'); }
     restart(hintEl, 'hud-tap2', HINT_MS);
   }
 
-  // ---- 동적 조각/기차 카드 갱신 ----
   function clearList(list) {
     var i;
     for (i = 0; i < list.length; i++) {
@@ -373,7 +379,8 @@ var TrainHud = (function () {
       }
     }
     if (!RAIL_GROUP[lastRailPiece] || !hasCard(railCards, lastRailPiece)) { lastRailPiece = railCards.length ? railCards[0].arg : 'smart'; }
-    if (!SPECIAL_GROUP[lastSpecialPiece] || !hasCard(specialCards, lastSpecialPiece)) { lastSpecialPiece = specialCards.length ? specialCards[0].arg : 'cross'; }
+    if (specialCards.length === 1) { lastSpecialPiece = specialCards[0].arg; }
+    else if (!SPECIAL_GROUP[lastSpecialPiece] || !hasCard(specialCards, lastSpecialPiece)) { lastSpecialPiece = 'special'; }
     if (!DECO_GROUP[lastDecoPiece] || !hasCard(decoCards, lastDecoPiece)) { lastDecoPiece = decoCards.length ? decoCards[0].arg : 'station'; }
   }
   function refreshTrains() {
@@ -391,7 +398,6 @@ var TrainHud = (function () {
     }
   }
 
-  // ---- 상태 -> DOM 동기화 ----
   function syncGroupBtn(btn, cards, fallbackKey, groupMap) {
     var has = cards.length > 0;
     setCls(btn, 'hud-gone', !has);
@@ -410,7 +416,6 @@ var TrainHud = (function () {
     setCls(buildDock, 'hud-dock-hidden', !!st.running);
     setCls(driveDock, 'hud-dock-hidden', !st.running);
 
-    // 상단 좌: 메뉴 팝오버 & 모드 칩
     setCls(btns.workBtn, 'hud-on', openKey === 'work');
     setCls(btns.workBtn, 'hud-warn', !!st.warn);
     setCls(btns.gallery, 'hud-warn', !!st.warn);
@@ -427,10 +432,9 @@ var TrainHud = (function () {
     var nextIco = isMis ? 'school' : 'free';
     var num = st.missionId > 100 ? (st.missionId - 100) : st.missionId;
     var nextTxt = isMis ? ((st.missionAge || 6) + '-' + (num || 1)) : '자유';
-    if (modeIcoKey !== nextIco) { modeIcoKey = nextIco; btns.modeIco.innerHTML = svg(nextIco); }
+    if (modeIcoKey !== nextIco) { modeIcoKey = nextIco; btns.modeIco.innerHTML = iconHtml(nextIco); }
     if (modeTxtVal !== nextTxt) { modeTxtVal = nextTxt; btns.modeTxt.textContent = nextTxt; }
 
-    // 상단 우: 카메라 / BGM / 효과음
     setCls(btns.camBtn, 'hud-on', openKey === 'cam' || st.hand);
     setIcon(btns.camBtn, st.hand ? 'hand' : 'viewAll');
     setCls(btns.hand, 'hud-gone', !config.drawMode);
@@ -439,7 +443,6 @@ var TrainHud = (function () {
     setCls(btns.sound, 'hud-off', (st.sound & 1) === 0);
     setCls(cells.rail, 'hud-rail-warn', !!st.railWarn);
 
-    // 만들기 도크
     setCls(btns.draw, 'hud-gone', !config.drawMode);
     setCls(btns.draw, 'hud-on', st.tool === 'draw' && !st.hand);
     if (config.drawMode) { anyRow1 = true; }
@@ -458,7 +461,6 @@ var TrainHud = (function () {
     setCls(btns.undo, 'hud-dim', !st.canUndo);
     setCls(btns.redo, 'hud-dim', !st.canRedo);
 
-    // 운전대 도크
     setCls(btns.dir, 'hud-flip', st.dir < 0);
     setIcon(btns.speed, st.speed === 'fast' ? 'speedFast' : 'speedSlow');
     setCls(btns.follow, 'hud-follow-on', !!st.following);
@@ -498,7 +500,6 @@ var TrainHud = (function () {
     setTimeout(function () { setCls(b, 'hud-shake', false); }, SHAKE_MS);
   }
 
-  // ---- 레이아웃 측정 & 프로필 반영 ----
   function layout(wPx, hPx) {
     var vw = wPx || (root && root.clientWidth) || window.innerWidth;
     var vh = hPx || (root && root.clientHeight) || window.innerHeight;
@@ -520,7 +521,7 @@ var TrainHud = (function () {
     var activeDock = st.running ? driveDock : buildDock;
     var dockRect = activeDock ? activeDock.getBoundingClientRect() : null;
     var top = (topRect && topRect.height > 0) ? Math.ceil(topRect.bottom) : (SAFE_TOP_MIN + TOP_BAR_H);
-    var fallbackDockH = profile === 'phone-portrait' ? 108 : 56;
+    var fallbackDockH = profile === 'phone-portrait' ? 114 : 68;
     var bottom = (dockRect && dockRect.height > 0) ? Math.floor(dockRect.top) : (vh - bezelBottom - fallbackDockH);
     var big = vw >= BIG_MIN_W && vh >= BIG_MIN_H;
     return {
@@ -529,7 +530,6 @@ var TrainHud = (function () {
     };
   }
 
-  // ---- 초기화 ----
   function openGroupPop(popKey, cards) {
     if (cards.length === 1) {
       pickPiece(cards[0].arg);
@@ -544,7 +544,6 @@ var TrainHud = (function () {
     layer = mk('div', 'hud', rootEl);
     layer.setAttribute('data-mode', 'build');
 
-    // 상단 슬림 필 바
     topEl = mk('div', 'hud-top', layer);
     topLEl = mk('div', 'hud-top-l', topEl);
     topREl = mk('div', 'hud-top-r', topEl);
@@ -577,7 +576,6 @@ var TrainHud = (function () {
     trainSep = mk('div', 'hud-pop-sep', workPop);
     refreshTrains();
 
-    // 상단 오른쪽: 보급 + 카메라 + BGM + 효과음
     supplyEl = mk('div', 'hud-supply hud-gone', topREl);
     cells.obj = makeCell('obj', 'objs');
     cells.rail = makeCell('rail', 'rails');
@@ -605,10 +603,8 @@ var TrainHud = (function () {
     btns.sound = makeBtn('sound', 'sound', '', topREl, 'hud-top-btn');
     bindPress(btns.sound, function () { st.sound = st.sound ^ 1; syncView(); emit('sound'); });
 
-    // 중앙
     mk('div', 'hud-mid', layer);
 
-    // 하단 원-도크
     botEl = mk('div', 'hud-bot', layer);
 
     railPop = mk('div', 'hud-pop hud-pop-dock hud-pop-closed', botEl);
@@ -616,7 +612,6 @@ var TrainHud = (function () {
     decoPop = mk('div', 'hud-pop hud-pop-dock hud-pop-closed', botEl);
     pops.rail = railPop; pops.special = specialPop; pops.deco = decoPop;
 
-    // 만들기 도크
     buildDock = mk('div', 'hud-dock hud-dock-build', botEl);
     buildRow1 = mk('div', 'hud-dock-row1', buildDock);
     buildRow2 = mk('div', 'hud-dock-row2', buildDock);
@@ -630,7 +625,7 @@ var TrainHud = (function () {
       if (!railActive && hasCard(railCards, 'smart')) { pickPiece('smart'); return; }
       openGroupPop('rail', railCards);
     });
-    btns.specialBtn = makeBtn('specialGroup', 'cross', '', buildRow1);
+    btns.specialBtn = makeBtn('specialGroup', 'special', '', buildRow1);
     btns.specialBtn.popKey = 'special'; addPopDot(btns.specialBtn);
     bindPress(btns.specialBtn, function () { openGroupPop('special', specialCards); });
     btns.decoBtn = makeBtn('decoGroup', 'station', '', buildRow1);
@@ -641,19 +636,18 @@ var TrainHud = (function () {
 
     btns.undo = makeBtn('undo', 'undo', '', buildRow2);
     bindPress(btns.undo, function () { collapse(); emit('undo'); });
-    btns.redo = makeBtn('redo', 'redo', '', buildRow2);
+    btns.redo = makeBtn('redo', 'redo', '', buildRow2, 'hud-flip');
     bindPress(btns.redo, function () { collapse(); emit('redo'); });
-    btns.go = makeBtn('go', 'go', '', buildRow2, 'hud-go hud-flex1');
+    btns.go = makeBtn('go', 'go', '', buildRow2, 'hud-go');
     bindPress(btns.go, function () { collapse(); emit('go'); });
 
-    // 운전대 도크
     driveDock = mk('div', 'hud-dock hud-dock-drive hud-dock-hidden', botEl);
     driveRow1 = mk('div', 'hud-dock-row1', driveDock);
     driveRow2 = mk('div', 'hud-dock-row2', driveDock);
 
     btns.dir = makeBtn('dir', 'dir', '', driveRow1);
     bindPress(btns.dir, function () { st.dir = -st.dir; collapse(); syncView(); emit('dir'); });
-    btns.stop = makeBtn('go', 'stop', '', driveRow1, 'hud-go hud-run hud-flex1');
+    btns.stop = makeBtn('go', 'stop', '', driveRow1, 'hud-go hud-run');
     bindPress(btns.stop, function () { collapse(); emit('go'); });
     btns.speed = makeBtn('speed', 'speedSlow', '', driveRow1);
     bindPress(btns.speed, function () { st.speed = st.speed === 'slow' ? 'fast' : 'slow'; syncView(); emit('speed'); });
@@ -665,7 +659,6 @@ var TrainHud = (function () {
 
     refreshPieces();
 
-    // 팝오버 밖을 누르면 닫기
     document.addEventListener('pointerdown', function (e) {
       if (openKey !== '' && !layer.contains(e.target)) { collapse(); }
       else if (openKey !== '') {

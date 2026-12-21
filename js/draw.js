@@ -52,12 +52,23 @@
   var cache = null, cacheInfo = null;      // cacheInfo: {ccx, ccy, z, ver, cssW, cssH, at}
   var srcCache = null;                     // {ver, game, src}
   var sprites = {};
+  var readyHooked = false, onReadyCb = null, lastScene = null, lastView = null;
   var smokePool = [], smokeIdx = 0, smokeLastEmit = [], smokeGame = null;
   var iPool;
   for (iPool = 0; iPool < SMOKE_CAP; iPool++) {
     smokePool.push({ active: false, x: 0, y: 0, vx: 0, vy: 0, t0: 0, ms: SMOKE_MS, r0: 0.06, kind: 'steam' });
   }
   function TS() { return root.TrainSprites || null; }
+  function hookSprites() {
+    var ts = TS();
+    if (readyHooked || !ts || typeof ts.onReady !== 'function') { return; }
+    readyHooked = true;
+    ts.onReady(function () {
+      invalidate();
+      if (typeof onReadyCb === 'function') { onReadyCb(); }
+      else if (lastScene && lastView && ctx) { frame(lastScene, lastView, Date.now()); }
+    });
+  }
 
   /* ---------- 작은 도구 ---------- */
   function hash(x, y, salt) {            // 칸 좌표로 정해지는 0~1 값(저장 불필요)
@@ -171,14 +182,14 @@
     });
   }
   function paintSky(c, W, H) {
-    c.fillStyle = lin(c, 0, 0, 0, H, [[0, '#9bd7f4'], [1, '#6fbbe8']]);
+    c.fillStyle = lin(c, 0, 0, 0, H, [[0, '#dff0fa'], [1, '#c5e4d2']]);
     c.fillRect(0, 0, W, H);
   }
   function paintFrame(c, L) {
     var bw = L.cols * L.C, bh = L.rows * L.C;
-    rr(c, L.ox - 12 + 5, L.oy - 12 + 8, bw + 24, bh + 24, 16); c.fillStyle = 'rgba(20,60,100,0.28)'; c.fill();
-    rr(c, L.ox - 12, L.oy - 12, bw + 24, bh + 24, 16);
-    c.fillStyle = lin(c, 0, L.oy - 12, 0, L.oy + bh + 12, [[0, '#fff7e3'], [1, '#e9d6ae']]); c.fill();
+    rr(c, L.ox - 12 + 4, L.oy - 12 + 7, bw + 24, bh + 24, 20); c.fillStyle = 'rgba(44,68,48,0.18)'; c.fill();
+    rr(c, L.ox - 12, L.oy - 12, bw + 24, bh + 24, 20);
+    c.fillStyle = lin(c, 0, L.oy - 12, 0, L.oy + bh + 12, [[0, '#fffcf5'], [1, '#efe6d4']]); c.fill();
   }
   function paintGrass(c, L, rg, detail, usePattern) {
     var C = L.C, bw = L.cols * C, bh = L.rows * C, x, y, px, py, r, sp0, sp1, ts = TS(), tile, pat;
@@ -218,21 +229,27 @@
     c.fillRect(L.ox, L.oy + bh - 8, bw, 8);
   }
   function paintGridDots(c, L, rg) {
-    var C = L.C, x, y, px, py, r = Math.max(1, Math.min(2.2, C * 0.028));
-    c.fillStyle = 'rgba(45,95,45,0.18)';
-    for (y = rg.y0; y <= rg.y1 + 1; y++) {
-      py = L.oy + y * C;
-      for (x = rg.x0; x <= rg.x1 + 1; x++) {
-        px = L.ox + x * C;
-        c.fillRect(px - r * 0.4, py - r * 0.4, r * 1.4, r * 1.4);
+    var C = L.C, x, y, px, py, r = Math.max(1.2, Math.min(2.2, C * 0.025));
+    if (C >= 36) {
+      c.strokeStyle = 'rgba(255, 252, 242, 0.14)';
+      c.lineWidth = 1;
+      c.beginPath();
+      for (y = rg.y0; y <= rg.y1 + 1; y++) {
+        py = L.oy + y * C;
+        c.moveTo(L.ox + rg.x0 * C, py); c.lineTo(L.ox + (rg.x1 + 1) * C, py);
       }
+      for (x = rg.x0; x <= rg.x1 + 1; x++) {
+        px = L.ox + x * C;
+        c.moveTo(px, L.oy + rg.y0 * C); c.lineTo(px, L.oy + (rg.y1 + 1) * C);
+      }
+      c.stroke();
     }
-    c.fillStyle = 'rgba(255,255,255,0.34)';
+    c.fillStyle = 'rgba(255, 252, 242, 0.42)';
     for (y = rg.y0; y <= rg.y1 + 1; y++) {
       py = L.oy + y * C;
       for (x = rg.x0; x <= rg.x1 + 1; x++) {
         px = L.ox + x * C;
-        c.fillRect(px - r * 0.8, py - r * 0.8, r * 1.2, r * 1.2);
+        c.beginPath(); c.arc(px, py, r, 0, TAU); c.fill();
       }
     }
   }
@@ -268,8 +285,8 @@
   function drawTileGrid(c, cells, scale) {
     var k = scale || 1;
     c.save(); c.lineJoin = 'round';
-    polyBatch(c, cells, 1.2 * k, 1.2 * k); c.strokeStyle = 'rgba(30,100,50,0.22)'; c.lineWidth = 2 * k; c.stroke();
-    polyBatch(c, cells, -0.8 * k, -0.8 * k); c.strokeStyle = 'rgba(255,255,255,0.38)'; c.lineWidth = 1.5 * k; c.stroke();
+    polyBatch(c, cells, 0.8 * k, 0.8 * k); c.strokeStyle = 'rgba(60,110,55,0.10)'; c.lineWidth = 1.4 * k; c.stroke();
+    polyBatch(c, cells, -0.5 * k, -0.5 * k); c.strokeStyle = 'rgba(255,252,242,0.28)'; c.lineWidth = 1.1 * k; c.stroke();
     c.restore();
   }
   function squareCells(L, rg) {
@@ -682,7 +699,7 @@
   }
 
   /* ---------- 공개: 화면 ---------- */
-  function init(cv) { canvas = cv; ctx = cv.getContext('2d'); cache = null; cacheInfo = null; resetSmoke(); }
+  function init(cv) { canvas = cv; ctx = cv.getContext('2d'); cache = null; cacheInfo = null; resetSmoke(); hookSprites(); }
   function resize(wPx, hPx, ratio) {
     dpr = Math.min(ratio || 1, DPR_MAX); viewW = wPx; viewH = hPx;
     canvas.width = Math.round(wPx * dpr); canvas.height = Math.round(hPx * dpr);
@@ -1479,6 +1496,7 @@
   function frame(scene, view, tMs) {
     var cam = view.camera(), temp, ci, ratio, p, src, anim, smokeAlive;
     if (!ctx) { return false; }
+    lastScene = scene; lastView = view;
     xfRef = scene.xforms || null;
     temp = ensureCache(scene.game, view, cam); ci = cacheInfo; ratio = cam[2] / ci.z;
     p = view.toScreen(ci.ccx, ci.ccy); src = getSource(scene.game);
@@ -1525,6 +1543,7 @@
 
   root.TrainDraw = {
     init: init, resize: resize, frame: frame, invalidate: invalidate, thumb: thumb,
-    drawVehicle: drawVehicle, drawTileGrid: drawTileGrid
+    drawVehicle: drawVehicle, drawTileGrid: drawTileGrid,
+    onReady: function (fn) { onReadyCb = fn; hookSprites(); }
   };
 })(typeof self !== 'undefined' ? self : this);

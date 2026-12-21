@@ -1,6 +1,6 @@
 /* 서비스 워커: 사전 저장 + 캐시 우선. 파일을 바꾸면 CACHE_VERSION을 올린다. */
 var CACHE_PREFIX = 'train-game-';
-var CACHE_VERSION = 'v12';
+var CACHE_VERSION = 'v13';
 var CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 
 var PRECACHE = [
@@ -37,7 +37,26 @@ var PRECACHE = [
   './js/main.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
-  './icons/icon-maskable-512.png'
+  './icons/icon-maskable-512.png',
+  './assets/home-bg.jpg',
+  './assets/grass-tile.jpg',
+  './assets/obj-station.png',
+  './assets/obj-house.png',
+  './assets/obj-tree.png',
+  './assets/obj-pond.png',
+  './assets/obj-tunnel.png',
+  './assets/obj-crate.png',
+  './assets/train-engine.png',
+  './assets/train-coach.png',
+  './assets/train-cargo.png',
+  './assets/ico-rail.png',
+  './assets/ico-special.png',
+  './assets/ico-deco.png',
+  './assets/ico-erase.png',
+  './assets/ico-undo.png',
+  './assets/ico-home.png',
+  './assets/ico-school.png',
+  './assets/ico-music.png'
 ];
 
 self.addEventListener('install', function (e) {

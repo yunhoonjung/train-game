@@ -1,15 +1,7 @@
-/* mission-ui.js - 기차 학교(원목 기차역 노선도) UI, 목표 줄, 클리어 연출(M4 v12).
+/* mission-ui.js - 기차 학교(크림 유리 파스텔 노선도) UI, 목표 줄, 클리어 연출(M4 v12 + 디오라마 리디자인).
    글 없이 그림과 번호/별만 사용. DOM 전용, 규칙 판단은 TrainMissions에 맡긴다.
    전역: window.TrainMissionUi (TrainMissionUI 별칭 포함). 의존: TrainMissions(list(age), get, count)
-   공개 함수
-     open(opt)     목록 열기. opt {age 6|8, progress: {번호: 별}, onChoose(id), onAge(age), onHome(), onFree(), parent}
-     close()       목록과 클리어 창 닫기.  isOpen() -> bool
-     showGoals(mission, done, parent, onHint)  목표 줄 표시
-     setGoals(done)  체크 갱신. 모두 이루면 true 반환
-     hideGoals()
-     fingerSvg()   분기 톡 안내용 손가락 SVG
-     showClear(opt) opt {mission, stars, onSave, onNext, onRetry, onList, parent}
-   병렬 호환: mission.chapter / mission.order / mission.badge(badgeIcon)가 있으면 반영하고, 없어도 안전하게 폴백한다. */
+   공개 함수: open, close, isOpen, fingerSvg, showGoals, setGoals, hideGoals, showClear */
 (function (root, factory) {
   var api = factory(root.TrainMissions || (typeof require === 'function' ? require('./missions.js') : null));
   root.TrainMissionUi = api; root.TrainMissionUI = api;
@@ -28,7 +20,7 @@
     101: ['rider', 'cargo'], 102: ['rider'], 103: ['rider', 'cargo'], 104: ['fork', 'rider'], 105: ['fork', 'cargo'], 106: ['cross', 'rider'],
     107: ['tunnel', 'rider'], 108: ['rider', 'cargo'], 109: ['loop', 'cargo'], 110: ['fork', 'rider'], 111: ['fork', 'cargo'], 112: ['loop', 'fork']
   };
-  var CHAPTER_COLORS = ['#66bb6a', '#42a5f5', '#ffa726', '#ab47bc', '#ec407a', '#26a69a'];
+  var CHAPTER_COLORS = ['#52c47c', '#5ca9e6', '#f5a642', '#a572db', '#eb6b97', '#3fb8af'];
   var listEl = null, goalsEl = null, clearEl = null, timer = 0, goalMark = [];
 
   var STATION_ICON = {
@@ -50,7 +42,7 @@
       '<rect x="29" y="12" width="8" height="8" fill="#e3f2fd"/><circle cx="12" cy="37" r="5" fill="#37474f"/><circle cx="32" cy="37" r="5" fill="#37474f"/>',
     tunnel: '<path d="M4 42 V24 A20 20 0 0 1 44 24 V42Z" fill="#78909c"/><path d="M14 42 V27 A10 10 0 0 1 34 27 V42Z" fill="#263238"/>',
     loop: '<path d="M24 8 A16 16 0 1 1 8 24" fill="none" stroke="#1e88e5" stroke-width="6" stroke-linecap="round"/><path d="M2 20 L8 30 L16 20Z" fill="#1e88e5"/>',
-    arrow: '<path d="M4 24 H34 M24 12 L38 24 L24 36" fill="none" stroke="#6d4c41" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>',
+    arrow: '<path d="M4 24 H34 M24 12 L38 24 L24 36" fill="none" stroke="#7d6b57" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>',
     star: '<path d="M24 5 L29 18 L43 19 L32 28 L36 42 L24 34 L12 42 L16 28 L5 19 L19 18Z" stroke-width="2"/>',
     check: '<circle cx="24" cy="24" r="22" fill="#43a047"/><path d="M12 25 L21 34 L37 15" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>',
     retry: '<path d="M38 24 A14 14 0 1 1 30 11" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round"/><path d="M26 2 L38 10 L26 18Z" fill="#fff"/>',
@@ -60,7 +52,7 @@
     fork: '<path d="M24 5 V43 M5 24 H43" fill="none" stroke="#6d4c41" stroke-width="7" stroke-linecap="round"/><circle cx="24" cy="24" r="8" fill="#4a7fe8" stroke="#fff" stroke-width="3"/>',
     cross: '<path d="M6 6 L42 42 M42 6 L6 42" fill="none" stroke="#6d4c41" stroke-width="8" stroke-linecap="round"/>',
     finger: '<circle cx="24" cy="14" r="11" fill="rgba(255,152,0,.45)" stroke="#ff9800" stroke-width="3"/><rect x="19" y="12" width="10" height="26" rx="5" fill="#ffcc80" stroke="#8d6e63" stroke-width="2"/><ellipse cx="24" cy="38" rx="13" ry="8" fill="#ffcc80" stroke="#8d6e63" stroke-width="2"/>',
-    home: '<path d="M6 24 L24 8 L42 24 V42 H6Z" fill="#fff"/><rect x="19" y="28" width="10" height="14" fill="#8d6e63"/>',
+    home: '<path d="M6 24 L24 8 L42 24 V42 H6Z" fill="#e5534b"/><rect x="19" y="28" width="10" height="14" fill="#fff3e0"/>',
     free: '<path d="M6 34H42" stroke="#8d6e4a" stroke-width="6" stroke-linecap="round"/><path d="M6 34H42" stroke="#cfd8dc" stroke-width="2"/><circle cx="24" cy="20" r="13" fill="#43a047" stroke="#fff" stroke-width="2.5"/><path d="M20 14l10 6-10 6z" fill="#fff"/>',
     sprout: '<path d="M24 42V24" stroke="#558b2f" stroke-width="5" stroke-linecap="round"/><path d="M24 26C10 28 8 16 8 12c12 0 17 5 16 14z" fill="#8bc34a"/><path d="M24 22c0-10 8-14 18-14 0 10-6 15-18 14z" fill="#aed581"/>',
     tree: '<rect x="21" y="30" width="6" height="14" fill="#8d6e4a"/><circle cx="24" cy="20" r="14" fill="#43a047"/><circle cx="19" cy="16" r="6" fill="#81c784"/><circle cx="30" cy="22" r="3" fill="#e53935"/>',
@@ -95,9 +87,13 @@
   function svg(inner, cls) {
     return '<svg class="' + (cls || 'ms-ico') + '" viewBox="0 0 48 48" xmlns="' + NS + '">' + inner + '</svg>';
   }
+  function imgOrSvg(src, fallbackInner, cls) {
+    return '<img src="' + src + '" alt="" onerror="this.style.display=\'none\';if(this.nextSibling)this.nextSibling.style.display=\'block\';">' +
+      '<svg class="' + (cls || 'ms-ico') + '" style="display:none" viewBox="0 0 48 48" xmlns="' + NS + '">' + fallbackInner + '</svg>';
+  }
   function stationSvg(i) { return svg(STATION_ICON[i] || STATION_ICON[0]); }
   function whoSvg(who) { return svg(RIDER_ICON[who.k + who.l] || RIDER_ICON.p0); }
-  function starSvg(on) { return svg(OTHER_ICON.star.replace('<path ', '<path fill="' + (on ? '#fdd835' : '#d7ccc8') + '" stroke="' + (on ? '#f9a825' : '#bcaaa4') + '" '), 'ms-star'); }
+  function starSvg(on) { return svg(OTHER_ICON.star.replace('<path ', '<path fill="' + (on ? '#fdd835' : '#e2d9cb') + '" stroke="' + (on ? '#f59e0b' : '#c9beae') + '" '), 'ms-star'); }
 
   function goalHtml(g) {
     var from, to;
@@ -107,7 +103,6 @@
     return from + svg(OTHER_ICON.arrow, 'ms-ico ms-arrow') + to;
   }
 
-  // ---- 짧은 누름 ----
   function onTap(el, fn) {
     var downAt = 0, down = false;
     function reset() { down = false; el.className = el.className.replace(' ms-pressed', ''); }
@@ -133,7 +128,6 @@
   }
   function remove(el) { if (el && el.parentNode) { el.parentNode.removeChild(el); } }
 
-  // ---- 정렬 및 챕터/배지 폴백 ----
   function sortMissions(list) {
     return list.map(function (m, idx) { return { m: m, idx: idx }; })
       .sort(function (a, b) {
@@ -194,7 +188,7 @@
   function cardHtml(m, stars, chap, isNext, showChap) {
     var s = '', i, g = m.goals[0], chapCol = CHAPTER_COLORS[(chap - 1) % CHAPTER_COLORS.length];
     var chapBadge = showChap ? '<span class="ms-chap" style="background:' + chapCol + '">' + chap + '</span>' : '';
-    var locoPin = isNext ? '<span class="ms-loco-pin">' + svg(OTHER_ICON.train, 'ms-loco-ico') + '</span>' : '';
+    var locoPin = isNext ? '<span class="ms-loco-pin">' + imgOrSvg('./assets/ico-school.png', OTHER_ICON.train, 'ms-loco-ico') + '</span>' : '';
     for (i = 1; i <= 3; i++) { s += starSvg(i <= stars); }
     return '<div class="ms-card-roof" style="background:' + chapCol + '"></div>' +
       chapBadge + locoPin +
@@ -254,7 +248,7 @@
     close();
     listEl = make('ms ms-list', '', opt.parent || document.body);
     top = make('ms-top', '', listEl);
-    homeBtn = make('ms-btn ms-home', svg(OTHER_ICON.home), top);
+    homeBtn = make('ms-btn ms-home', imgOrSvg('./assets/ico-home.png', OTHER_ICON.home, 'ms-ico'), top);
     homeBtn.setAttribute('aria-label', 'home');
     onTap(homeBtn, function () { if (opt.onHome) { opt.onHome(); } });
 
@@ -263,7 +257,7 @@
 
     rightBox = make('ms-top-r', '', top);
     make('ms-summary', '', rightBox);
-    freeBtn = make('ms-btn ms-free', svg(OTHER_ICON.free), rightBox);
+    freeBtn = make('ms-btn ms-free', imgOrSvg('./assets/ico-rail.png', OTHER_ICON.free, 'ms-ico'), rightBox);
     freeBtn.setAttribute('aria-label', 'freePlay');
     onTap(freeBtn, function () {
       if (opt.onFree) { opt.onFree(); }
@@ -278,7 +272,6 @@
     remove(listEl); remove(clearEl); listEl = null; clearEl = null;
   }
 
-  // ---- 목표 줄 ----
   function showGoals(m, done, parent, onHint) {
     var bulb;
     hideGoals();
@@ -301,7 +294,6 @@
   }
   function hideGoals() { remove(goalsEl); goalsEl = null; goalMark = []; }
 
-  // ---- 클리어 ----
   function confetti(parent) {
     var i, c;
     for (i = 0; i < CONFETTI_COUNT; i++) {
