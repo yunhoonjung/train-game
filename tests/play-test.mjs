@@ -95,7 +95,7 @@ const has = (s, x, y) => s.split(' ').some(e => e.startsWith(x + ',' + y + ':'))
 const poseOf = t => t.eval(`JSON.stringify(TrainPlay.game.pose(0))`);
 async function openPlay(t, url, w, h) {
   await mobile(t, w, h, 1);
-  await t.send('Page.navigate', { url }); await sleep(1500);
+  await t.send('Page.navigate', { url: url + (url.includes('?') ? '&' : '?') + 'draw=1' }); await sleep(1500);   // 연필 모드는 기본 꺼짐: 선 긋기 시험은 켜서 연다
   await tap(t, await centerOf(t, '.hm-green')); await sleep(900);
 }
 
@@ -107,12 +107,37 @@ const prof = tmpProfile('p'); const br = await launch(prof);
 try {
   const t = await br.newTab();
   await openPlay(t, BASE, 1280, 800);
-  await t.shot('play-1280x800.png');
   const st0 = await t.eval(`JSON.stringify({hidden:document.querySelector('.hm-root').hidden,n:TrainPlay.game&&TrainPlay.game.trains.length,run:TrainPlay.game.running})`);
   const n0 = await cnt(t);
   rec('0 놀기 -> 놀이 화면(8자 판, 기차 있음)', n0 > 10 && JSON.parse(st0).hidden && JSON.parse(st0).n >= 1, `칸=${n0} ${st0}`);
   const q0 = await poseOf(t); await sleep(700); const q1 = await poseOf(t);
   rec('0 첫 판 기차가 달림', JSON.parse(q0) && q0 !== q1, `${q0} -> ${q1}`);
+
+  // 개수 표시와 처음 손님/짐 (J2)
+  rec('0 개수: 레일 20, 물건 6이 logic과 표시에 있음', JSON.stringify(await t.eval('TrainPlay.game.getBudget()')) === '{"rail":20,"obj":6}' && await t.eval(`document.querySelectorAll('.hud-cell').length>=2 && document.querySelector('.hud-b[aria-label="quiz rail"]').textContent.indexOf('20')>=0`), '');
+  await sleep(1200);
+  const rd0 = await t.eval(`JSON.stringify(TrainPlay.riders.dump())`);
+  const kinds0 = JSON.parse(rd0); const flat = [].concat.apply([], kinds0.q.concat(kinds0.on)).map(o => o.k).sort().join('');
+  rec('0 처음 손님 1명과 짐 1개(역 대기 또는 탑승)', flat.indexOf('c') >= 0 && flat.indexOf('p') >= 0, rd0);
+  await t.shot('play-1280x800.png');
+
+  // 문제 창 (J2): 열기, 판 입력 막힘, 닫기, 맞히기
+  const nQ0 = await cnt(t);
+  await tapHud(t, 'quiz rail'); await sleep(700);
+  rec('0 개수 칸 톡 -> 문제 창 열림', await t.eval('TrainQuizUi.isOpen()'), '');
+  await drag(t, [{ x: 100, y: 400 }, { x: 300, y: 400 }], { step: 10 }); await sleep(100);
+  rec('0 문제 창이 열린 동안 판 입력 막힘', await cnt(t) === nQ0 && JSON.stringify(await t.eval('TrainPlay.game.getBudget()')) === '{"rail":20,"obj":6}', '');
+  await tap(t, await centerOf(t, '.tq-x')); await sleep(500);
+  rec('0 닫기 -> 창 닫힘, 개수 그대로', !(await t.eval('TrainQuizUi.isOpen()')) && (await t.eval('TrainPlay.game.getBudget().rail')) === 20, '');
+  await tapHud(t, 'quiz rail'); await sleep(700);
+  await tap(t, await centerOf(t, '.tq-card[data-tier="easy"]')); await sleep(900);
+  const qa = await t.eval(`(()=>{var n=[].map.call(document.querySelectorAll('.tq-prob .tq-col > span'),function(e){return +e.textContent});var op=document.querySelector('.tq-prob .tq-sym').textContent;return {n:n,op:op}})()`);
+  const ans = qa.op === '+' ? qa.n[0] + qa.n[1] : qa.op === '-' ? qa.n[0] - qa.n[1] : qa.n[0] * qa.n[1];
+  const pickEl = await t.eval(`(()=>{var l=document.querySelectorAll('.tq-choice');for(var i=0;i<l.length;i++){if(+l[i].textContent===${ans}){var r=l[i].getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}}}return null})()`);
+  if (pickEl) { await tap(t, pickEl); await sleep(1800); }
+  const bAfter = await t.eval('TrainPlay.game.getBudget().rail');
+  const edu = await t.eval(`JSON.parse(localStorage.getItem('tg.meta')).edu.rail`);
+  rec('0 정답 -> 레일 개수 늘고 meta.edu에 저장', bAfter > 20 && bAfter <= 30 && edu === bAfter && !(await t.eval('TrainQuizUi.isOpen()')), `문제=${JSON.stringify(qa)} 답=${ans} 개수=${bAfter} 저장=${edu}`);
 
   // 모두 지우기(길게)
   await tapHud(t, 'clear', 150);
@@ -196,9 +221,11 @@ try {
   // 작은 화면 스크린샷
   const t2 = await br.newTab();
   await openPlay(t2, BASE, 700, 280);
-  await t2.shot('play-700x280.png');
   const sz = await t2.eval(`[innerWidth,innerHeight,document.documentElement.scrollWidth,document.documentElement.scrollHeight]`);
   rec('10 작은 화면(700x280) 열림, 가로 스크롤 없음, 오류 없음', await cnt(t2) > 3 && sz[2] === sz[0] && sz[3] === sz[1] && t2.errors.length === 0, `${sz} ${JSON.stringify(t2.errors)}`);
+  await tap(t2, await centerOf(t2, HUD('quiz rail'))); await sleep(900);
+  await t2.shot('quiz-700x280.png');
+  rec('10 작은 화면에서 문제 창 열림, 오류 없음', await t2.eval('TrainQuizUi.isOpen()') && t2.errors.length === 0, JSON.stringify(t2.errors));
   await t2.close();
 } catch (e) { rec('시험 실행 오류', false, e.stack); }
 await br.kill(); await srv.close().catch(() => {}); rmrf(prof);

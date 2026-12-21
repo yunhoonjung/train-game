@@ -1,10 +1,11 @@
 /* 서비스 워커 등록과 "오프라인 준비 완료" 표시. 저장이 확인될 때만 표시한다. */
 (function () {
   var badge = null;
+  var SHOW_MS = 3000;   // 안내문이 보이는 시간
 
   function show() {
     badge = badge || document.getElementById('ready');
-    if (badge) { badge.hidden = false; }
+    if (badge) { badge.hidden = false; setTimeout(function () { badge.hidden = true; }, SHOW_MS); }
   }
 
   function verify(worker) {

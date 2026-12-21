@@ -23,10 +23,10 @@
     });
   }
 
-  function enterPlay(n, work) {
+  function enterPlay(n, work, fresh) {     // fresh: 판 자료로 처음 만든 작품(칸이 fixed, 처음 손님)
     store.setMeta({ cur: n });
     TrainHome.close();
-    TrainPlay.open(work, { store: store, slot: n, onHome: goHome });
+    TrainPlay.open(work, { store: store, slot: n, onHome: goHome, fresh: !!fresh });
   }
 
   function openSlot(n) {
@@ -35,14 +35,14 @@
     if (r.state !== 'empty') { return; }
     work = boardWork(DEFAULT_BOARD);
     store.write(n, work);
-    enterPlay(n, work);
+    enterPlay(n, work, true);
   }
 
   function newBoard(n, boardId) {
     var work = boardWork(boardId);
     if (!work) { return; }
     store.write(n, work);
-    enterPlay(n, work);
+    enterPlay(n, work, true);
   }
 
   function onChoose(a) {
@@ -50,9 +50,9 @@
     else if (a.kind === 'new') { newBoard(a.n, a.boardId); }
   }
 
-  function goHome() {
+  function goHome(start) {     // start: 'shelf' | 'newboard' | 생략(첫 화면)
     TrainPlay.close();
-    TrainHome.open(store, onChoose, { missions: false });
+    TrainHome.open(store, onChoose, { missions: false, start: typeof start === 'string' ? start : '' });
   }
 
   function askPersist() {     // 처음 한 번만 부른다. 거절돼도 계속한다

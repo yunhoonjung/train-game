@@ -54,6 +54,7 @@
   var EPS = 1e-6;
 
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+  function allFinite() { for (var i = 0; i < arguments.length; i++) { if (typeof arguments[i] !== 'number' || !isFinite(arguments[i])) { return false; } } return true; }
   function smooth(t) { return t * t * (3 - 2 * t); }
 
   /* 한도 [lo,hi] 밖으로 나가려는 움직임만 k배로 줄이고, 안쪽으로 돌아오는 움직임은 그대로 둔다.
@@ -249,10 +250,11 @@
     }
     /** 기차로 가기(SPEC 4-3). 따라가기 상태는 건드리지 않는다(켜고 끄기는 호출하는 쪽). z가 32 미만이면 기본 z로. */
     api.goToTrain = function (cx, cy) {
+      if (!allFinite(cx, cy)) { return; }
       goInternal(cx, cy, goDuration(cx, cy), zoom < GO_TRAIN_MIN_Z ? lim.zDefault : zoom);
     };
     /** 역으로 가기 400ms. 따라가기를 끈다. */
-    api.goToStation = function (cx, cy) { followOn = false; goInternal(cx, cy, GO_MS); };
+    api.goToStation = function (cx, cy) { if (!allFinite(cx, cy)) { return; } followOn = false; goInternal(cx, cy, GO_MS); };
 
     // 선로 범위 + 사방 1칸이 작업 영역에 들어오는 z와 가운데
     function fitTarget(x0, y0, x1, y1) {
@@ -262,12 +264,14 @@
     }
     /** 전체 보기. 칸 사각형 [x0..x1]x[y0..y1](칸 번호, 끝 포함). 400ms. 따라가기를 끈다. */
     api.fit = function (x0, y0, x1, y1) {
+      if (!allFinite(x0, y0, x1, y1)) { return; }     // 인자 없음/NaN은 무시(카메라가 NaN이면 그리기가 멈춘다)
       followOn = false;
       var t = fitTarget(x0, y0, x1, y1);
       fitCam = t; goInternal(t[0], t[1], FIT_MS, t[2]);
     };
     /** 전체 보기 토글: 전체 보기가 아니면 지금 위치를 기억하고 전체 보기, 전체 보기 상태 그대로면 기억한 위치로. 전체 보기가 되면 true. */
     api.toggleFit = function (x0, y0, x1, y1) {
+      if (!allFinite(x0, y0, x1, y1)) { return false; }
       var cur = tween.on ? [tween.tx, tween.ty, tween.tz] : [camX, camY, zoom];
       var inFit = fitCam && beforeFitCam && Math.abs(cur[0] - fitCam[0]) < 0.01 &&
         Math.abs(cur[1] - fitCam[1]) < 0.01 && Math.abs(cur[2] - fitCam[2]) < 0.01;

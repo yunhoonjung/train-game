@@ -13,6 +13,10 @@
                 trains: [{ kind: 'steam'|'diesel'|'fast', cars: [{x, y, angle}, ...] }] 생략 가능
                   cars는 칸 좌표, 맨 앞(기관차)이 0번째, 그 뒤 객차(최대 2). angle은 라디안(0 = 오른쪽).
                   trains를 생략하면 game.pose(0)의 기관차 1량(증기)만 그린다. }
+                riders: TrainRiders 객체(생략 가능). 역 대기 손님·짐(waiting), 내리는 모습(leaving), 떠오르는 모습(floating), 기차 위 탑승 표시(onboard)를 그린다.
+                xforms: [{id, x, y, dx, dy, rot, sx, sy}] 생략 가능. react.active() 결과. id 'train<i>' 기차 전체, 'st<x>,<y>' 역, 'd<x>,<y>' 장식 칸.
+                fx, bubbles: react.active()의 효과와 말풍선. 모양은 이 파일의 ICONS 표.
+                움직이는 역/장식은 그동안만 정적 층에서 빼고 다시 그린다(시작과 끝 두 번). }
       view = TrainView 객체에서 camera() -> [cx, cy, z], toScreen(cx, cy) -> {x, y}만 쓴다.
   invalidate()                   정적 층을 버린다(장식 모양이나 판이 통째로 바뀔 때).
   thumb(work, ctx, wPx, hPx)     작은 미리보기를 ctx의 (0,0)에서 wPx x hPx로 그린다. 매번 그리므로 한 번 그려 캐시해서 쓴다.
@@ -314,10 +318,10 @@
     edge += DECOR_HOUSE; if (r < edge) { blit(c, houseSprite(v), L.ox + (x + 0.5) * C, L.oy + (y + 0.5) * C, s); return; }
     edge += DECOR_POND; if (r < edge) { blit(c, pondSprite(), L.ox + (x + 0.5) * C, L.oy + (y + 0.5) * C, s); }
   }
-  function paintDecor(c, src, L, rg) {
+  function paintDecor(c, src, L, rg, skip) {
     var x, y;
     for (y = rg.y0; y <= rg.y1; y++) {
-      for (x = rg.x0; x <= rg.x1; x++) { if (!src.at(x, y)) { drawDecorCell(c, src, L, x, y); } }
+      for (x = rg.x0; x <= rg.x1; x++) { if (!src.at(x, y) && !(skip && inSkip(skip, 'd' + x + ',' + y))) { drawDecorCell(c, src, L, x, y); } }
     }
   }
 
@@ -398,10 +402,11 @@
     circle(c, cx, cy, 9 * k, '#fff8e8'); circle(c, cx, cy, 6 * k, '#e9e2cf');
     c.strokeStyle = '#4a4f57'; c.lineWidth = 2 * k; c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx, cy - 4 * k); c.moveTo(cx, cy); c.lineTo(cx + 3 * k, cy + 1 * k); c.stroke();
   }
-  function paintStations(c, L, items) {
+  function paintStations(c, L, items, skip) {
     var i, it, C = L.C;
     for (i = 0; i < items.length; i++) {
       it = items[i]; if (it.t !== 'station') { continue; }
+      if (skip && inSkip(skip, 'st' + it.x + ',' + it.y)) { continue; }
       c.save(); c.translate(L.ox + (it.x + 0.5) * C, L.oy + (it.y + 0.5) * C);
       if (isVertical(it)) { c.transform(0, 1, 1, 0, 0, 0); }
       paintStationLocal(c, C); c.restore();
@@ -550,13 +555,13 @@
     rr(c, L.ox - 2, L.oy - 2, L.cols * C + 4, L.rows * C + 4, 8); c.clip();
     if (opt.grass) { paintGrass(c, L, rg, C >= DETAIL_MIN_Z); }
     if (C >= GRID_MIN_Z) { cells = squareCells(L, rg); drawTileGrid(c, cells, Math.max(0.6, Math.min(1.4, C / 72))); }
-    paintDecor(c, src, L, rg);
+    paintDecor(c, src, L, rg, opt.skip);
     for (i = 0; i < src.items.length; i++) {
       it = src.items[i];
       if (it.x >= rg.x0 - 1 && it.x <= rg.x1 + 1 && it.y >= rg.y0 - 1 && it.y <= rg.y1 + 1) { items.push(it); }
     }
     paintTrack(c, src, L, items, C >= DETAIL_MIN_Z);
-    paintStations(c, L, items);
+    paintStations(c, L, items, opt.skip);
     c.restore();
   }
 
@@ -575,7 +580,7 @@
     }
     return srcCache.src;
   }
-  function renderCache(src, ccx, ccy, z, ver) {
+  function renderCache(src, ccx, ccy, z, ver, skip) {
     var cssW = Math.round(viewW * (1 + CACHE_MARGIN * 2)), cssH = Math.round(viewH * (1 + CACHE_MARGIN * 2)), c, L, rg;
     if (!cache || cache.width !== Math.round(cssW * dpr) || cache.height !== Math.round(cssH * dpr)) {
       cache = newCanvas(Math.round(cssW * dpr), Math.round(cssH * dpr));
@@ -586,13 +591,13 @@
       x0: Math.max(0, Math.floor(ccx - cssW / 2 / z)), x1: Math.min(src.cols - 1, Math.ceil(ccx + cssW / 2 / z)),
       y0: Math.max(0, Math.floor(ccy - cssH / 2 / z)), y1: Math.min(src.rows - 1, Math.ceil(ccy + cssH / 2 / z))
     };
-    paintWorld(c, src, L, rg, { sky: [cssW, cssH], frame: true, grass: true });
-    cacheInfo = { ccx: ccx, ccy: ccy, z: z, ver: ver, cssW: cssW, cssH: cssH, at: Date.now() };
+    paintWorld(c, src, L, rg, { sky: [cssW, cssH], frame: true, grass: true, skip: skip });
+    cacheInfo = { ccx: ccx, ccy: ccy, z: z, ver: ver, skip: skip, cssW: cssW, cssH: cssH, at: Date.now() };
   }
   /* 정적 층이 지금 화면을 덮는지 보고, 아니면 다시 그린다. 반환: 임시(늘려 붙인) 그림을 쓰면 true */
-  function ensureCache(game, view, cam) {
+  function ensureCache(game, view, cam, skip) {
     var ci = cacheInfo, ratio, p, left, top, w, h, temp = false;
-    if (ci && ci.ver === game.version) {
+    if (ci && ci.ver === game.version && ci.skip === skip) {
       ratio = cam[2] / ci.z;
       p = view.toScreen(ci.ccx, ci.ccy); left = p.x - ci.cssW / 2 * ratio; top = p.y - ci.cssH / 2 * ratio;
       w = ci.cssW * ratio; h = ci.cssH * ratio;
@@ -601,7 +606,7 @@
         if (ratio > ZOOM_REUSE_MIN && ratio < ZOOM_REUSE_MAX && Date.now() - ci.at < ZOOM_REUSE_MS) { return true; }
       }
     }
-    renderCache(getSource(game), cam[0], cam[1], cam[2], game.version);
+    renderCache(getSource(game), cam[0], cam[1], cam[2], game.version, skip);
     return temp;
   }
   function posesOf(scene) {
@@ -610,12 +615,129 @@
     p = scene.game.pose ? scene.game.pose(0) : null;
     return p ? [{ kind: 'steam', cars: [{ x: p.x, y: p.y, angle: p.angle + (p.backward ? Math.PI : 0) }] }] : [];
   }
+  /* ---------- 반응: 움직이는 물건(xforms), 효과(fx), 말풍선(bubbles). 정적 층은 건드리지 않는다 ----------
+     역('st<x>,<y>')과 장식('d<x>,<y>')은 정적 층에 구워져 있어, 움직이는 동안만 그 물건을 빼고 층을 다시 그린 뒤
+     여기서 변형해 그린다(시작과 끝에 한 번씩만 다시 그림). 기차('train<i>')는 매 프레임 그리므로 변형만 건다. */
+  var FX_DROP_CELLS = 0.7, FX_FLY_CELLS = 1.2, FX_BUBBLE_UP = 1.0;   // 떨어지는 높이, 나는 거리, 말풍선 높이(칸)
+  var ICONS = {      // 그림 이름 -> [모양, 색, 크기(칸)]. 모양: c 원, e 가로 타원, l 잎, h 하트, r 네모. 없는 이름은 노란 원
+    leaf: ['l', '#58b85a', 0.14], apple: ['c', '#e5483a', 0.1], bird: ['e', '#5aa9e6', 0.13], fish: ['e', '#ff9a4a', 0.13],
+    duck: ['e', '#ffd44a', 0.15], hat: ['r', '#e5483a', 0.12], chick: ['c', '#ffe066', 0.12], rabbit: ['e', '#f3efe8', 0.17],
+    'rabbit-ears': ['e', '#f3efe8', 0.09], cat: ['c', '#9aa0a6', 0.14], heart: ['h', '#ff6b8f', 0.14], 'heart-smoke': ['h', '#ffb3cf', 0.18],
+    window: ['r', '#ffe27a', 0.14], smoke: ['c', '#f2f2f2', 0.12], lily: ['c', '#ffb3cf', 0.12], bell: ['c', '#ffc933', 0.1],
+    flag: ['r', '#4aa0e6', 0.12], lamp: ['c', '#fff2a8', 0.16]
+  };
+  var RIPPLE_COLOR = 'rgba(255,255,255,0.8)';
+  var xfRef = null;        // 이번 프레임의 xforms 배열(찾기용)
+
+  function frac(v) { return v - Math.floor(v); }
+  function findXform(id) {
+    var i, a = xfRef;
+    if (!a) { return null; }
+    for (i = 0; i < a.length; i++) { if (a[i].id === id) { return a[i]; } }
+    return null;
+  }
+  /* 정적 층에서 뺄 물건 열쇠(공백으로 이은 글). 움직이는 물건이 없으면 ''. */
+  function skipKeyOf(xforms) {
+    var i, id, key = '';
+    if (!xforms) { return ''; }
+    for (i = 0; i < xforms.length; i++) {
+      id = xforms[i].id;
+      if (typeof id === 'string' && (id.indexOf('st') === 0 || id.charAt(0) === 'd')) { key += id + ' '; }
+    }
+    return key;
+  }
+  function inSkip(skip, id) { return !!skip && (' ' + skip).indexOf(' ' + id + ' ') >= 0; }
+  /* 피벗(px)에서 xf 변형을 건다. 기준점은 바닥 가운데. 호출하는 쪽이 save/restore. */
+  function applyXform(c, xf, px, py, z) {
+    c.translate(px + (xf.dx || 0) * z, py + (xf.dy || 0) * z);
+    if (xf.rot) { c.rotate(xf.rot * Math.PI / 180); }
+    c.scale(xf.sx || 1, xf.sy || 1);
+    c.translate(-px, -py);
+  }
+  var dynL = { C: 1, ox: 0, oy: 0, cols: 0, rows: 0 };
+  function drawMovers(c, src, view, z) {
+    var a = xfRef, i, xf, id, it, s, p0, parts, k;
+    if (!a) { return; }
+    p0 = view.toScreen(0, 0); dynL.C = z; dynL.ox = p0.x; dynL.oy = p0.y; dynL.cols = src.cols; dynL.rows = src.rows;
+    for (i = 0; i < a.length; i++) {
+      xf = a[i]; id = xf.id;
+      if (typeof id !== 'string') { continue; }
+      s = view.toScreen(xf.x, xf.y);
+      if (id.indexOf('st') === 0) {
+        for (k = 0; k < src.items.length; k++) {
+          it = src.items[k];
+          if (it.t === 'station' && 'st' + it.x + ',' + it.y === id) { c.save(); applyXform(c, xf, s.x, s.y, z); paintStations(c, dynL, [it]); c.restore(); break; }
+        }
+      } else if (id.charAt(0) === 'd') {
+        parts = id.slice(1).split(',');
+        c.save(); applyXform(c, xf, s.x, s.y, z); drawDecorCell(c, src, dynL, parseInt(parts[0], 10), parseInt(parts[1], 10)); c.restore();
+      }
+    }
+  }
+  function iconPath(c, shape, x, y, r) {
+    c.beginPath();
+    if (shape === 'e') { c.ellipse(x, y, r * 1.3, r * 0.8, 0, 0, TAU); }
+    else if (shape === 'l') { c.ellipse(x, y, r * 1.2, r * 0.6, 0.6, 0, TAU); }
+    else if (shape === 'r') { c.rect(x - r, y - r, r * 2, r * 1.6); }
+    else if (shape === 'h') {
+      c.moveTo(x, y + r * 0.9); c.bezierCurveTo(x - r * 1.6, y - r * 0.2, x - r * 0.8, y - r * 1.3, x, y - r * 0.4);
+      c.bezierCurveTo(x + r * 0.8, y - r * 1.3, x + r * 1.6, y - r * 0.2, x, y + r * 0.9);
+    } else { c.arc(x, y, r, 0, TAU); }
+  }
+  function drawIcon(c, name, x, y, z, scale, alpha) {
+    var d = ICONS[name] || ['c', '#ffd44a', 0.12];
+    c.globalAlpha = alpha; c.fillStyle = d[1];
+    iconPath(c, d[0], x, y, d[2] * z * scale); c.fill();
+    c.globalAlpha = 1;
+  }
+  function drawOneFx(c, f, sx, sy, z) {
+    var n = Math.min(f.n || 1, 5), p = f.p, i, r, ox, oy, a, q = 1 - p;
+    if (f.fx === 'ripple') {
+      c.strokeStyle = RIPPLE_COLOR; c.lineWidth = Math.max(1, z * 0.02);
+      for (i = 0; i < n; i++) {
+        r = frac(p + i / n) * z * 0.35; c.globalAlpha = 1 - frac(p + i / n);
+        c.beginPath(); c.ellipse(sx, sy, r * 1.4, r * 0.8, 0, 0, TAU); c.stroke();
+      }
+      c.globalAlpha = 1; return;
+    }
+    for (i = 0; i < n; i++) {
+      ox = (frac(f.seed * (i + 3) * 7.13) - 0.5) * z * 0.5; oy = 0; a = 1;
+      if (f.fx === 'drop') { oy = -FX_DROP_CELLS * z * q * q - z * 0.1 + p * z * 0.5; a = p > 0.8 ? (1 - p) * 5 : 1; ox += Math.sin(p * 9 + i) * z * 0.05; }
+      else if (f.fx === 'fly') { ox = (p - 0.5) * FX_FLY_CELLS * z * (i % 2 ? -1 : 1); oy = -z * (0.5 + 0.5 * Math.sin(Math.PI * p)); }
+      else if (f.fx === 'puff') { oy = -z * (0.4 + p * 0.8); ox += Math.sin(p * 5 + i) * z * 0.06; a = (1 - p) * 0.9; }
+      else if (f.fx === 'peek') { oy = -z * 0.35 * Math.sin(Math.PI * p) - z * 0.1; a = 1; }
+      else if (f.fx === 'glow') { ox = 0; oy = -z * 0.4; a = Math.sin(Math.PI * p); }
+      drawIcon(c, f.img, sx + ox, sy + oy, z, f.fx === 'puff' ? 1 + p : 1, Math.max(0, Math.min(1, a)));
+    }
+  }
+  function drawFx(c, fxs, view, z) {
+    var i, f, s;
+    if (!fxs) { return; }
+    for (i = 0; i < fxs.length; i++) { f = fxs[i]; s = view.toScreen(f.x, f.y); drawOneFx(c, f, s.x, s.y, z); }
+  }
+  function drawBubbles(c, bs, view, z) {
+    var i, b, s, w, h, x, y;
+    if (!bs) { return; }
+    for (i = 0; i < bs.length; i++) {
+      b = bs[i]; s = view.toScreen(b.x, b.y);
+      w = z * 0.5 * b.scale; h = z * 0.42 * b.scale; x = s.x; y = s.y - z * FX_BUBBLE_UP;
+      c.globalAlpha = b.alpha;
+      rr(c, x - w / 2, y - h / 2, w, h, h * 0.35); c.fillStyle = '#ffffff'; c.fill();
+      c.beginPath(); c.moveTo(x - w * 0.1, y + h / 2 - 1); c.lineTo(x, y + h / 2 + h * 0.3); c.lineTo(x + w * 0.1, y + h / 2 - 1); c.fill();
+      drawIcon(c, b.img, x, y, z, b.scale * 1.1, b.alpha);
+      c.globalAlpha = 1;
+    }
+  }
+
   function drawTrains(c, scene, view, z, tMs) {
-    var trains = posesOf(scene), t, i, car, s;
+    var trains = posesOf(scene), t, i, car, s, xf;
     for (t = 0; t < trains.length; t++) {
+      xf = findXform('train' + t);
       for (i = trains[t].cars.length - 1; i >= 0; i--) {     // 뒤 객차부터 그려 기관차가 위에 온다
         car = trains[t].cars[i]; s = view.toScreen(car.x, car.y);
+        if (xf) { c.save(); applyXform(c, xf, s.x, s.y, z); }
         drawVehicle(c, i === 0 ? trains[t].kind : CAR_KINDS[i - 1] || 'car1', s.x, s.y, car.angle, z);
+        if (xf) { c.restore(); }
       }
       car = trains[t].cars[0];
       if (car) { s = view.toScreen(car.x, car.y); drawExhaust(c, trains[t].kind, s.x, s.y, car.angle, z, tMs); }
@@ -630,15 +752,126 @@
       drawTunnel(c, s.x, s.y, z, isVertical(it));
     }
   }
+  /* ---------- 손님과 짐 (scene.riders = TrainRiders 객체. 그리기용 함수 waiting/leaving/floating/onboard만 읽는다) ---------- */
+  var RIDER_MIN_Z = 18;                 // 이보다 작게 보이면 그리지 않는다(px/칸)
+  var PERSON_H = 0.5, ONBOARD_H = 0.28;     // 사람 키(칸 단위 배율)
+  var WAIT_Y = 0.4, WAIT_DX = 0.26, BOX_DX = 0.34;   // 역 칸 가운데에서 서는 자리(선로 아래쪽)
+  var LEAVE_FADE_FROM = 1.5, LEAVE_TOTAL = 2, FLOAT_TOTAL = 1.5, FLOAT_RISE = 1.6;   // 초, 칸
+  var SKIN = '#ffd9b3', BOX_COLORS = ['#c8955a', '#b7803f', '#a56a2e'], BOX_SIZE = [0.55, 0.75, 1];
+  var PERSON_SHIRT = ['#e5594f', '#4f9be5', '#4fb86b', '#f0a030'], PERSON_HAIR = ['#5a3a22', '#2a2a2a', '#e8b84a', '#8a4b2a'];
+  var stListGame = null, stListVer = -1, stList = [];     // 역 목록 캐시(선로 version이 같으면 재사용)
+
+  function stationList(game) {
+    if (stListGame !== game || stListVer !== game.version) { stList = game.stations(); stListGame = game; stListVer = game.version; }
+    return stList;
+  }
+  function drawHeart(c, x, y, r) {
+    circle(c, x - r * 0.5, y, r * 0.55, '#ff4f6d'); circle(c, x + r * 0.5, y, r * 0.55, '#ff4f6d');
+    c.beginPath(); c.moveTo(x - r * 1.0, y + r * 0.2); c.lineTo(x + r * 1.0, y + r * 0.2); c.lineTo(x, y + r * 1.4); c.closePath(); c.fill();
+  }
+  // 사람: 발 가운데 (x, y), 키 h px. lift는 뛰는 높이, arm은 손 흔들기(true면 한 손을 듦). 둥근 얼굴과 몸, 왼쪽 위 빛
+  function drawPerson(c, x, y, h, look, lift, arm) {
+    var k = look % 4, r = h * 0.28, bw = h * 0.5, bh = h * 0.42, by = y - lift - bh, hy = by - r * 0.85;
+    ell(c, x, y, h * 0.3, h * 0.09, 'rgba(0,0,0,0.22)');
+    rr(c, x - bw / 2, by, bw, bh, bw * 0.35); c.fillStyle = PERSON_SHIRT[k]; c.fill();
+    rr(c, x - bw * 0.4, by + bh * 0.1, bw * 0.26, bh * 0.55, bw * 0.13); c.fillStyle = 'rgba(255,255,255,0.3)'; c.fill();
+    circle(c, x + bw * 0.58, arm ? by - r * 0.2 : by + bh * 0.5, r * 0.32, SKIN);
+    circle(c, x, hy, r, SKIN);
+    c.beginPath(); c.arc(x, hy, r * 1.04, Math.PI * 1.05, Math.PI * 1.95); c.closePath(); c.fillStyle = PERSON_HAIR[k]; c.fill();
+    if (k === 1) { rr(c, x - r * 1.1, hy - r * 0.45, r * 2.2, r * 0.3, r * 0.15); c.fillStyle = PERSON_SHIRT[k]; c.fill(); }
+    if (k === 2) { circle(c, x - r * 1.05, hy + r * 0.1, r * 0.3, PERSON_HAIR[k]); circle(c, x + r * 1.05, hy + r * 0.1, r * 0.3, PERSON_HAIR[k]); }
+    if (k === 3) { circle(c, x, hy - r * 1.1, r * 0.38, PERSON_HAIR[k]); }
+    circle(c, x - r * 0.38, hy + r * 0.15, r * 0.11, '#333'); circle(c, x + r * 0.38, hy + r * 0.15, r * 0.11, '#333');
+    circle(c, x - r * 0.18, hy - r * 0.45, r * 0.3, 'rgba(255,255,255,0.35)');
+    c.beginPath(); c.arc(x, hy + r * 0.3, r * 0.3, 0.2, Math.PI - 0.2); c.strokeStyle = '#a0522d'; c.lineWidth = Math.max(1, r * 0.1); c.stroke();
+  }
+  // 짐: 상자 3단계(작음, 보통, 큼). 앞면, 윗면(밝음), 옆면(어두움), 띠
+  function drawBox(c, x, y, h, look) {
+    var k = look % 3, s = h * 0.95 * BOX_SIZE[k], d = s * 0.3, fh = s * 0.8;
+    ell(c, x + d * 0.4, y, s * 0.6, s * 0.14, 'rgba(0,0,0,0.22)');
+    c.fillStyle = BOX_COLORS[k]; c.fillRect(x - s / 2, y - fh, s, fh);
+    c.beginPath(); c.moveTo(x - s / 2, y - fh); c.lineTo(x - s / 2 + d, y - fh - d); c.lineTo(x + s / 2 + d, y - fh - d); c.lineTo(x + s / 2, y - fh); c.closePath();
+    c.fillStyle = '#e3bd8a'; c.fill();
+    c.beginPath(); c.moveTo(x + s / 2, y - fh); c.lineTo(x + s / 2 + d, y - fh - d); c.lineTo(x + s / 2 + d, y - d); c.lineTo(x + s / 2, y); c.closePath();
+    c.fillStyle = 'rgba(60,30,0,0.35)'; c.fill();
+    c.fillStyle = '#f5e6c8'; c.fillRect(x - s * 0.08, y - fh, s * 0.16, fh);
+  }
+  function drawRider(c, r, x, y, h, lift, arm) {
+    if (r.kind === 'c') { drawBox(c, x, y, h, r.look); } else { drawPerson(c, x, y, h, r.look, lift, arm); }
+  }
+  function drawWaiting(c, list, sx, sy, z, tMs) {
+    var i, r, n = 0, m = 0, h = z * PERSON_H, x, hop;
+    for (i = 0; i < list.length; i++) {
+      r = list[i];
+      if (r.kind === 'c') { drawBox(c, sx + (BOX_DX + m++ * 0.2) * z, sy + WAIT_Y * z, h, r.look); continue; }
+      x = sx + (-BOX_DX + n++ * WAIT_DX) * z;
+      hop = r.cheer ? Math.abs(Math.sin(tMs / 160)) * 0.08 * z : 0;
+      drawPerson(c, x, sy + WAIT_Y * z, h, r.look, hop, r.wave || r.cheer);
+    }
+  }
+  function drawLeaving(c, list, sx, sy, z) {
+    var i, o, a, lift;
+    for (i = 0; i < list.length; i++) {
+      o = list[i]; a = o.age > LEAVE_FADE_FROM ? (LEAVE_TOTAL - o.age) / (LEAVE_TOTAL - LEAVE_FADE_FROM) : 1;
+      lift = Math.abs(Math.sin(o.age * 7)) * 0.1 * z * (1 - o.age / LEAVE_TOTAL);
+      c.globalAlpha = Math.max(0, Math.min(1, a));
+      drawRider(c, o, sx + (i - (list.length - 1) / 2) * 0.24 * z, sy + WAIT_Y * z, z * PERSON_H, lift, true);
+      drawHeart(c, sx + (i - (list.length - 1) / 2) * 0.24 * z, sy - 0.06 * z - o.age * 0.12 * z, z * 0.07);
+      c.globalAlpha = 1;
+    }
+  }
+  function drawFloating(c, list, view, z) {   // 역이 지워져 풍선을 타고 떠오른다
+    var i, o, t, s, x, y;
+    for (i = 0; i < list.length; i++) {
+      o = list[i]; t = o.age / FLOAT_TOTAL; s = view.toScreen(o.x + 0.5, o.y + 0.5);
+      x = s.x; y = s.y + WAIT_Y * z - t * FLOAT_RISE * z;
+      c.globalAlpha = Math.max(0, 1 - t * t);
+      c.strokeStyle = '#777'; c.lineWidth = 1; c.beginPath(); c.moveTo(x, y - z * 0.3); c.lineTo(x, y - z * 0.6); c.stroke();
+      circle(c, x, y - z * 0.78, z * 0.18, '#ff6f91'); circle(c, x - z * 0.06, y - z * 0.85, z * 0.05, 'rgba(255,255,255,0.5)');
+      drawRider(c, o, x, y, z * PERSON_H, 0, true);
+      c.globalAlpha = 1;
+    }
+  }
+  function drawOnboard(c, rd, trains, view, z) {   // 기차 위에 탄 사람과 짐을 작게
+    var t, list, car, s, i, n, x, y;
+    for (t = 0; t < trains.length; t++) {
+      list = rd.onboard(t); n = list.length;
+      if (!n || !trains[t].cars.length) { continue; }
+      car = trains[t].cars[Math.min(1, trains[t].cars.length - 1)]; s = view.toScreen(car.x, car.y);
+      for (i = 0; i < n; i++) {
+        x = s.x + (i - (n - 1) / 2) * 0.2 * z; y = s.y - 0.06 * z;
+        drawRider(c, list[i], x, y, z * ONBOARD_H, 0, false);
+      }
+    }
+  }
+  function drawRiders(c, scene, view, z, tMs) {
+    var rd = scene.riders, sts, i, st, s, list;
+    if (!rd || z < RIDER_MIN_Z) { return; }
+    sts = stationList(scene.game);
+    for (i = 0; i < sts.length; i++) {
+      st = sts[i]; s = view.toScreen(st.x + 0.5, st.y + 0.5);
+      if (s.x < -z || s.y < -z || s.x > viewW + z || s.y > viewH + z) { continue; }
+      list = rd.waiting(st.x, st.y); if (list.length) { drawWaiting(c, list, s.x, s.y, z, tMs); }
+      list = rd.leaving(st.x, st.y); if (list.length) { drawLeaving(c, list, s.x, s.y, z); }
+    }
+    list = rd.floating(); if (list.length) { drawFloating(c, list, view, z); }
+    drawOnboard(c, rd, scene.trains || [], view, z);
+  }
   function frame(scene, view, tMs) {
     var cam = view.camera(), temp, ci, ratio, p, src;
     if (!ctx) { return false; }
-    temp = ensureCache(scene.game, view, cam); ci = cacheInfo; ratio = cam[2] / ci.z;
+    xfRef = scene.xforms || null;
+    temp = ensureCache(scene.game, view, cam, skipKeyOf(xfRef)); ci = cacheInfo; ratio = cam[2] / ci.z;
     p = view.toScreen(ci.ccx, ci.ccy); src = getSource(scene.game);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.drawImage(cache, p.x - ci.cssW / 2 * ratio, p.y - ci.cssH / 2 * ratio, ci.cssW * ratio, ci.cssH * ratio);
+    drawMovers(ctx, src, view, cam[2]);
     drawTrains(ctx, scene, view, cam[2], tMs);
+    drawRiders(ctx, scene, view, cam[2], tMs);
     drawTunnels(ctx, src, view, cam[2]);
+    drawFx(ctx, scene.fx, view, cam[2]);
+    drawBubbles(ctx, scene.bubbles, view, cam[2]);
+    xfRef = null;
     return temp;
   }
 

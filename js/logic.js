@@ -30,8 +30,14 @@
        poses(i) → [{x, y, angle 기관차가 향한 쪽, kind 'engine'|'car1'|'car2', shown}] 또는 []
        setSpeed(v 초당 칸), reverse(i), hold(i, 초 남은 정차 시간, 0이면 바로 출발), setKind(i, 'steam'|'diesel'|'fast')
      이벤트와 저장
-       takeEvents() → 이벤트 배열(최대 32, ARCHITECTURE 4-1: reverse, jump, enter, loop, arrive, depart, cars, lay, edit, joined)
-       dump() → {p, st, sw, tr}(SPEC 7-2 형식). load(obj) → 버린 항목 수, obj가 이상하면 -1(판은 그대로)
+       takeEvents() → 이벤트 배열(최대 32, ARCHITECTURE 4-1: reverse, jump, enter, loop, arrive, depart, cars, lay, edit, joined, budget, short)
+       dump() → {p, fx, st, sw, tr}(fx=fixed 칸 좌표 x,y 평평한 배열)(SPEC 7-2 형식). load(obj, opt?) → 버린 항목 수, obj가 이상하면 -1(판은 그대로)
+         load로 들어온 칸은 fixed(지워도 개수를 돌려주지 않음). opt {fixed:false}이면 일반 칸(단 obj.fx에 적힌 칸은 계속 fixed). 개수는 dump/load에 없다
+     개수(EDU 1절. setBudget을 부르지 않으면 제한 없음, 동작 변화 없음)
+       setBudget({rail, obj, railMax?, objMax?} | null)  남은 개수 정하기. null이면 제한 없음. 이벤트 budget
+       getBudget() → {rail, obj} 또는 null.  short(kind 'rail'|'obj') → 남은 것이 0이면 true
+       칸의 종류가 바뀐 만큼만 쓰고 돌려줌. 모자라면 판을 바꾸지 않고(긋기는 살 수 있는 앞부분까지만) 이벤트 short,
+       되돌리기가 모자라면 막힘(기록 유지, 이벤트 short). 긋다 취소는 쓴 만큼 돌려줌. 이벤트 {type:'budget', rail, obj}, {type:'short', kind}
    상태: 판(grid), 되돌리기(바뀐 칸 목록 50개), 긋기(처음 건드린 칸의 원래 값), 기차, 덩어리 번호, 이벤트 대기열 */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) { module.exports = factory(require('./grid.js')); }
@@ -60,18 +66,18 @@
   var ICON_COUNT = 12, NAME_MAX = 12;
 
   /* 타일 모양과 조각 표. 조각을 더할 때는 pieces에 한 줄(links, 저장 번호 no)을 더한다.
-     no는 저장 형식(SPEC 7-2)의 번호라 바꾸거나 다시 쓰지 않는다. onStraight: 직선 자리에만 놓는 조각(2-4).
+     no는 저장 형식(SPEC 7-2)의 번호라 바꾸거나 다시 쓰지 않는다. onStraight: 직선 자리에만 놓는 조각(2-4). c: 개수 종류 'rail'|'obj'(없으면 세지 않음, EDU 1-1).
      6각은 같은 항목을 가진 자료를 SHAPES에 더하면 된다. */
   var SHAPES = {
     square: {
       n: 4,
       units: [[0, -1], [1, 0], [0, 1], [-1, 0]],
       pieces: {
-        straight: { links: [[1, 3]], no: 0 },
-        curve: { links: [[0, 1]], no: 1 },
-        station: { links: [[1, 3]], no: 2, onStraight: true, station: true },
-        tunnel: { links: [[1, 3]], no: 3, onStraight: true },
-        cross: { links: [[1, 3], [0, 2]], no: 4 }
+        straight: { links: [[1, 3]], no: 0, c: 'rail' },
+        curve: { links: [[0, 1]], no: 1, c: 'rail' },
+        station: { links: [[1, 3]], no: 2, onStraight: true, station: true, c: 'obj' },
+        tunnel: { links: [[1, 3]], no: 3, onStraight: true, c: 'obj' },
+        cross: { links: [[1, 3], [0, 2]], no: 4, c: 'rail' }
       },
       cross: 'cross',     // 직선끼리 가로지를 때 쓰는 조각
       byTurn: { 1: 'curve', 2: 'straight' },
@@ -189,6 +195,8 @@
     var dirtyBox = null;
     var events = [];
     var lastStart = null;     // 마지막으로 그은 선의 첫 칸
+    var bud = null;           // 남은 개수 {rail, obj}. null이면 제한 없음. 칸이 바뀔 때만 고친다
+    var budMax = { rail: Infinity, obj: Infinity };   // 돌려받아 넘는 몫은 버린다
     var geo = [];
     var byNo = {};
     var i, j, name;
@@ -263,7 +271,33 @@
         p.i = isStation(old) ? old.i : freeIcon();
         p.n = isStation(old) ? old.n : '';
       }
+      if (old && old.fx && kindOf(old) === kindOf(p)) { markFixed(p); }  // 돌려서 개수를 모으는 일 방지
       return p;
+    }
+
+    // ---- 개수 ----
+    function kindOf(p) { return p ? shape.pieces[p.t].c || null : null; }
+    function markFixed(p) { Object.defineProperty(p, 'fx', { value: true }); return p; }  // 열거 안 됨: 조각 비교와 저장에 안 보임
+    function heldKind(p) { return p && !p.fx ? kindOf(p) : null; }   // 개수를 쓴 조각의 종류
+    // [[전, 후], ...] → 순 사용량 {rail, obj}(음수는 돌려받음)
+    function needOf(pairs) {
+      var need = { rail: 0, obj: 0 }, k, a, b;
+      for (k = 0; k < pairs.length; k++) {
+        a = heldKind(pairs[k][0]); b = heldKind(pairs[k][1]);
+        if (a !== b) { if (b) { need[b]++; } if (a) { need[a]--; } }
+      }
+      return need;
+    }
+    function lacking(need, from) { return need.rail > from.rail ? 'rail' : (need.obj > from.obj ? 'obj' : null); }
+    function limit(v, kind) { return Math.max(0, Math.min(budMax[kind], v)); }
+    function setBud(rail, obj) {
+      if (rail === bud.rail && obj === bud.obj) { return; }
+      bud.rail = rail; bud.obj = obj;
+      emit({ type: 'budget', rail: rail, obj: obj });
+    }
+    function applyNeed(base, need) { setBud(limit(base.rail - need.rail, 'rail'), limit(base.obj - need.obj, 'obj')); }
+    function listPairs(list, back) {
+      return list.map(function (e) { return back ? [e[2], e[1]] : [e[1], e[2]]; });
     }
 
     /* 모든 판 쓰기는 여기로. 왜: 되돌리기와 긋기가 "처음 건드린 칸의 원래 값"만 기억하게 하려고 */
@@ -302,6 +336,17 @@
       clearLoops();
       emit({ type: 'edit', kind: kind, x: keyX(list[0][0]), y: keyY(list[0][0]) });
     }
+    // 편집 한 번의 개수를 치른다. 모자라면 판을 원래대로 돌리고 false
+    function payList(list) {
+      var need = needOf(listPairs(list, false)), lack = lacking(need, bud), k;
+      if (lack) {
+        for (k = list.length - 1; k >= 0; k--) { put(keyX(list[k][0]), keyY(list[k][0]), list[k][1]); }
+        emit({ type: 'short', kind: lack });
+        return false;
+      }
+      applyNeed(bud, need);
+      return true;
+    }
     function edit(kind, fn) {
       var list;
       game.strokeEnd();
@@ -310,6 +355,7 @@
       list = diffList(change);
       change = null;
       if (!list.length) { return false; }
+      if (bud && !payList(list)) { return false; }
       commit(kind, list);
       return true;
     }
@@ -373,19 +419,44 @@
       var key = c.y * w + c.x;
       return has(stroke.saved, key) ? stroke.saved[key] : get(c.x, c.y);
     }
+    // 건드린 칸을 원래 값으로 되돌리고 경로 앞 len칸만 다시 깐다
+    function layPrefix(len) {
+      var saved = stroke.saved, path = stroke.path, k;
+      for (k in saved) { if (has(saved, k)) { put(keyX(+k), keyY(+k), saved[k]); } }
+      if (stroke.mode === 'erase') {
+        path.forEach(function (c) { putAt(c, null); });
+      } else {
+        layPath(len < path.length ? path.slice(0, len) : path);
+      }
+    }
+    function strokeNeed() {
+      var pairs = [], k;
+      for (k in stroke.saved) { if (has(stroke.saved, k)) { pairs.push([stroke.saved[k], atKey(+k)]); } }
+      return needOf(pairs);
+    }
+    // 개수가 모자라면 살 수 있는 가장 긴 앞부분까지만 깐다(이진 탐색: 판 크기와 무관)
+    function fitPrefix() {
+      var total = stroke.path.length, lo = 1, hi = total - 1, mid, lack;
+      layPrefix(total);
+      lack = bud && stroke.mode === 'draw' ? lacking(strokeNeed(), stroke.base) : null;
+      if (!lack) { return; }
+      while (lo < hi) {
+        mid = (lo + hi + 1) >> 1;
+        layPrefix(mid);
+        if (lacking(strokeNeed(), stroke.base)) { hi = mid - 1; } else { lo = mid; }
+      }
+      layPrefix(lo);
+      if (stroke.shortAt !== total) { stroke.shortAt = total; emit({ type: 'short', kind: lack }); }
+    }
     /* 건드린 칸을 원래 값으로 되돌리고 지금 길을 다시 깐다. 비용 = 건드린 칸 + 길 길이(판 크기와 무관) */
     function rebuild() {
       var saved = stroke.saved, before = {}, k, changed = false;
       for (k in saved) { if (has(saved, k)) { before[k] = atKey(+k); } }
-      for (k in before) { if (has(before, k)) { put(keyX(+k), keyY(+k), saved[k]); } }
-      if (stroke.mode === 'erase') {
-        stroke.path.forEach(function (c) { putAt(c, null); });
-      } else {
-        layPath(stroke.path);
-      }
+      fitPrefix();
       for (k in saved) {
         if (has(saved, k) && !samePiece(has(before, k) ? before[k] : saved[k], atKey(+k))) { changed = true; break; }
       }
+      if (bud) { applyNeed(stroke.base, strokeNeed()); }
       if (changed) { touched(); }
       return changed;
     }
@@ -452,7 +523,10 @@
       if (stroke || !isNum(px) || !isNum(py)) { return false; }
       var c = shape.cellAt(px, py);
       if (!inside(c.x, c.y)) { return false; }
-      stroke = { mode: mode === 'erase' ? 'erase' : 'draw', saved: {}, path: [c], last: { x: px, y: py } };
+      stroke = {
+        mode: mode === 'erase' ? 'erase' : 'draw', saved: {}, path: [c], last: { x: px, y: py },
+        base: bud ? { rail: bud.rail, obj: bud.obj } : null, shortAt: 0   // base: 긋기 전 개수(취소하면 이만큼으로)
+      };
       rebuild();
       return true;
     };
@@ -479,6 +553,7 @@
       if (!stroke) { return false; }
       var saved = stroke.saved, changed = diffList(saved).length > 0, k;
       for (k in saved) { if (has(saved, k)) { put(keyX(+k), keyY(+k), saved[k]); } }
+      if (bud && stroke.base) { setBud(stroke.base.rail, stroke.base.obj); }
       stroke = null;
       if (changed) { touched(); } else { game.trains.forEach(syncTrain); }
       return changed;
@@ -545,12 +620,35 @@
         put(x, y, q);
       });
     };
+    /* 남은 개수 정하기. b {rail, obj 0 이상 정수, railMax?, objMax? 돌려받을 때 넘으면 버리는 최대치} 또는 null(제한 없음) */
+    game.setBudget = function (b) {
+      var need;
+      if (!b || typeof b !== 'object') { bud = null; budMax = { rail: Infinity, obj: Infinity }; return; }
+      budMax = {
+        rail: isNum(b.railMax) && b.railMax >= 0 ? Math.floor(b.railMax) : Infinity,
+        obj: isNum(b.objMax) && b.objMax >= 0 ? Math.floor(b.objMax) : Infinity
+      };
+      bud = { rail: limit(isNum(b.rail) ? Math.floor(b.rail) : 0, 'rail'), obj: limit(isNum(b.obj) ? Math.floor(b.obj) : 0, 'obj') };
+      if (stroke) {   // 긋는 중에 바뀌면 긋기 전 값을 다시 계산
+        need = strokeNeed();
+        stroke.base = { rail: bud.rail + need.rail, obj: bud.obj + need.obj };
+      }
+      emit({ type: 'budget', rail: bud.rail, obj: bud.obj });
+    };
+    game.getBudget = function () { return bud ? { rail: bud.rail, obj: bud.obj } : null; };
+    game.short = function (kind) { return !!bud && has(bud, kind) && bud[kind] < 1; };
     game.canUndo = function () { return history.length > 0; };
     game.undo = function () {
-      var entry, k;
+      var entry, k, need, lack;
       if (stroke && game.strokeCancel()) { return true; }  // 긋는 중이면 그 선만 없앤다
       if (!history.length) { return false; }
-      entry = history.pop();
+      entry = history[history.length - 1];
+      if (bud) {
+        need = needOf(listPairs(entry.list, true)); lack = lacking(need, bud);
+        if (lack) { emit({ type: 'short', kind: lack }); return false; }   // 기록은 남긴다
+        applyNeed(bud, need);
+      }
+      history.pop();
       for (k = entry.list.length - 1; k >= 0; k--) {
         put(keyX(entry.list[k][0]), keyY(entry.list[k][0]), entry.list[k][1]);
       }
@@ -1064,16 +1162,18 @@
       };
     }
     game.dump = function () {
-      var p = [];
-      grid.each(function (x, y, piece) { p.push(x, y, shape.pieces[piece.t].no, piece.r); });
-      return { p: p, st: game.stations(), sw: [], tr: game.trains.map(dumpTrain) };
+      var p = [], fx = [];  // fx: 처음 판 칸(fixed) 좌표 x,y 평평한 배열
+      grid.each(function (x, y, piece) { p.push(x, y, shape.pieces[piece.t].no, piece.r); if (piece.fx) { fx.push(x, y); } });
+      return { p: p, fx: fx, st: game.stations(), sw: [], tr: game.trains.map(dumpTrain) };
     };
-    function loadPieces(list) {
-      var dropped = list.length % 4, k, x, y, type, r;
+    function loadPieces(list, fixed, fxList) {
+      var dropped = list.length % 4, k, x, y, type, r, fxSet = {}, isFx;
+      if (isArray(fxList)) { for (k = 0; k + 1 < fxList.length; k += 2) { fxSet[fxList[k] + ',' + fxList[k + 1]] = 1; } }
       for (k = 0; k + 3 < list.length; k += 4) {
         x = list[k]; y = list[k + 1]; type = byNo[list[k + 2]]; r = list[k + 3];
         if (!inside(x, y) || !isInt(list[k + 2]) || !type || !isInt(r) || r < 0 || r >= n || get(x, y)) { dropped++; continue; }
-        put(x, y, makePiece(type, r % rotations(shape, type), null));
+        isFx = fixed || fxSet[x + ',' + y] === 1;
+        put(x, y, isFx ? markFixed(makePiece(type, r % rotations(shape, type), null)) : makePiece(type, r % rotations(shape, type), null));
       }
       return dropped;
     }
@@ -1107,14 +1207,15 @@
     }
     /* 저장된 판 열기. obj: dump 형식. 이상한 항목은 그것만 버린다(SPEC 7-4). 되돌리기 기록은 비운다.
        분기(sw)는 묶음 K 전이라 모두 버린 것으로 센다. 반환: 버린 항목 수, obj 자체가 이상하면 -1 */
-    game.load = function (obj) {
+    game.load = function (obj, opt) {
       var dropped;
       if (!obj || typeof obj !== 'object' || !isArray(obj.p)) { return -1; }
+      if (stroke && bud && stroke.base) { setBud(stroke.base.rail, stroke.base.obj); }
       grid = TrainGrid.create(w, h);
       history = []; change = null; stroke = null; stationKeys = {}; events = [];
       comp = {}; compNext = 0; compDirty = true; lastStart = null;
       game.trains = []; game.running = false;
-      dropped = loadPieces(obj.p) + loadStations(obj.st) + (isArray(obj.sw) ? obj.sw.length : 0) + loadTrains(obj.tr);
+      dropped = loadPieces(obj.p, !(opt && opt.fixed === false), obj.fx) + loadStations(obj.st) + (isArray(obj.sw) ? obj.sw.length : 0) + loadTrains(obj.tr);
       game.version++;
       dirtyBox = { x0: 0, y0: 0, x1: w - 1, y1: h - 1 };
       return dropped;

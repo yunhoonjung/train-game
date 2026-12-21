@@ -95,7 +95,7 @@ const has = (s, x, y) => s.split(' ').some(e => e.startsWith(x + ',' + y + ':'))
 const poseOf = t => t.eval(`JSON.stringify(TrainPlay.game.pose(0))`);
 async function openPlay(t, url, w, h) {
   await mobile(t, w, h, 1);
-  await t.send('Page.navigate', { url }); await sleep(1500);
+  await t.send('Page.navigate', { url: url + (url.includes('?') ? '&' : '?') + 'draw=1' }); await sleep(1500);   // 연필 모드는 기본 꺼짐: 선 긋기 시험은 켜서 연다
   await tap(t, await centerOf(t, '.hm-green')); await sleep(900);
 }
 
@@ -112,11 +112,11 @@ try {
   console.log('첫 화면', await scr(t));
   await tap(t, await centerOf(t, '.hm-green')); await sleep(1000);
   console.log('놀기 눌림 ->', await scr(t), 'hidden=', await t.eval(`document.querySelector('.hm-root').hidden`));
-  await tapHud(t, 'new'); await sleep(800); console.log('HUD 새 판 버튼 -> ', await scr(t));
-  await tap(t, await centerOf(t, '.hm-orange')); await sleep(900); console.log('보관함 ->', await scr(t));
+  await tapHud(t, 'gallery'); await sleep(900); console.log('HUD 보관함 버튼 -> 바로 보관함', await scr(t));
   console.log('칸', await t.eval("document.querySelectorAll('.hm-slot').length"), '버튼', await t.eval("[...document.querySelectorAll('.hm-shelf .hm-btn, .hm-shelf .hm-round')].filter(e=>e.offsetParent).map(e=>e.className+'@'+Math.round(e.getBoundingClientRect().left)+','+Math.round(e.getBoundingClientRect().top)).join(' | ')"));
   const sl = await t.eval("(()=>{var e=document.querySelectorAll('.hm-slot')[3];var r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()");
   await tap(t, sl); await sleep(1200); console.log('4번 칸 탭 ->', await scr(t), 'hidden=', await t.eval("document.querySelector('.hm-root').hidden"), 'pieces=', await t.eval("TrainPlay.game.get?(function(){var n=0;TrainPlay.game.eachPiece(function(){n++});return n})():-1"));
+  await tapHud(t, 'new'); await sleep(900); console.log('HUD 새 판 버튼 -> 바로 새 판 고르기', await scr(t), '카드', await t.eval("document.querySelectorAll('.hm-card').length"));
   console.log('오류', JSON.stringify(t.errors));
 } catch (e) { console.log(e.stack); }
 await br.kill(); await srv.close().catch(() => {}); rmrf(prof);

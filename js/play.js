@@ -1,11 +1,14 @@
 /* 놀이 화면 조립(TrainPlay). 입력 -> 로직 -> 그리기를 잇고, 규칙은 각 부품에 맡긴다. 새 규칙은 아래 표에 한 줄씩 더한다.
    전역: window.TrainPlay
    공개 함수
-     open(work, opt{store, slot, onHome})  저장된 작품(store.pack 형식, 이상하면 8자 판)을 열고 그리기를 시작한다. 화면 버튼(hud)은 처음 열 때 만든다.
+     open(work, opt{store, slot, onHome, fresh})  저장된 작품(store.pack 형식, 이상하면 8자 판)을 열고 그리기를 시작한다. 화면 버튼(hud)은 처음 열 때 만든다.
+                 fresh=true: 판 자료로 처음 만든 작품(칸이 fixed로 개수에 안 들고, 처음 손님 1명과 짐 1개). 아니면 저장된 작품 복원.
      close()     저장하고 그리기를 멈춘다(처음으로, 다른 작품 열기 전).
      pause()     화면이 숨겨질 때: 긋기를 확정하고 저장하고 멈춘다.   resume()  다시 보일 때: 다시 그린다.
-     game        지금 판의 TrainLogic 객체(읽기용, 시험에서 씀).   view  지금 카메라 객체(시험용).
-   의존: TrainStore, TrainBoards, TrainLogic, TrainView, TrainInput, TrainDraw, TrainHud, TrainSound, TrainReact (모두 공개 함수로만 부른다)
+     game        지금 판의 TrainLogic 객체(읽기용, 시험에서 씀).   view  지금 카메라 객체(시험용).   riders  지금 판의 TrainRiders 객체(시험용).
+   의존: TrainStore, TrainBoards, TrainLogic, TrainView, TrainInput, TrainDraw, TrainHud, TrainSound, TrainReact, TrainQuiz, TrainQuizUi, TrainRiders (모두 공개 함수로만 부른다)
+   개수: 남은 수의 살아 있는 상태는 logic 한 곳. S.edu는 그 저장본이라 budget 이벤트마다 맞추고, 저장 예약 때 meta.edu에 쓴다(문제를 맞히면 바로).
+   문제 창이 열린 동안(TrainQuizUi.isOpen) 판 손짓과 버튼 명령은 버린다.
    흐름(ARCHITECTURE 3-1): rAF -> input.tick -> 손짓 -> logic.update -> 이벤트 나눠 주기 -> view/react 갱신 -> scheduler -> draw.
    움직임이 없으면 몇 프레임 뒤 rAF를 요청하지 않는다. 입력, 버튼, 크기 변경이 깨운다. */
 (function () {
@@ -21,11 +24,18 @@
   var GO_TRAIN_FOLLOW_MS = 3000; // 기차로 가기를 이 안에 한 번 더 누르면 따라가기
   var SPEED_SLOW = 1.5, SPEED_FAST = 2.6;   // 초당 칸(저장 sp 0, 1)
   var DEFAULT_BOARD = 'eight';
+  var SEED_MOD = 2147483647;     // 손님 난수 seed(시각 % 이 값)
+  var RIDER_ANIM_MS = 2300;      // 내림/떠오름 그림이 끝날 때까지 프레임을 요청
+  var BUDGET_HINT_GAP_MS = 10000; // 개수 0 안내 ②의 최소 간격
+  var SHORT_GAP_MS = 600;        // short 이벤트를 한 번으로 묶는 간격
+  var BUDGET_HINT_REMAIN = 5;    // 이 이하로 줄면 안내 ①을 한 번
   var QUIET_MS = 450;            // 열린 직후 버튼을 막는다(첫 화면에서 누른 손가락의 뒤따르는 click이 버튼을 누르지 않게)
 
   // ---- 표: 이벤트 -> 소리 (데이터로 더한다) ----
   var EVENT_SOUND = { reverse: 'bump', arrive: 'bell', joined: 'join' };
   var EDIT_SOUND = { place: 'place', turn: 'turn', erase: 'erase', undo: 'undo', clear: 'clear' };
+  var RIDER_SOUND = { board: 'hop', alight: 'happy', cheer: 'happy', float: 'pop' };   // 손님 이벤트 -> 소리
+  var RIDER_REACT = { alight: 'rider' };   // 손님 이벤트 -> react 물건 종류
   var WHISTLE = { steam: 'whistle', diesel: 'whistleD', fast: 'whistleF' };
   var $ = function (id) { return document.getElementById(id); };
 
@@ -33,13 +43,13 @@
   var S = {
     game: null, view: null, input: null, sched: null, store: null, slot: 0, onHome: null,
     opened: false, hudReady: false, rafId: 0, lastMs: 0, idle: 0, pollId: 0,
-    tool: 'draw', piece: 'straight', hand: false, dir: 1, fast: false, soundBits: 1,
-    big: true, w: 0, h: 0, cellsVer: -1, cells: [], riders: null, extra: null,
+    tool: 'piece', piece: 'straight', hand: false, dir: 1, fast: false, soundBits: 1,
+    big: true, w: 0, h: 0, cellsVer: -1, cells: [], riders: null, extra: null, edu: null, eduDirty: false, riderAnimUntil: 0,
     drag: { mode: 'none', x: 0, y: 0 }, strokeLays: 0, lastGoTrainMs: -1e9, stationIdx: 0, chugOn: false
   };
   var canvas = null;
   var sceneTrains = [];
-  var scene = { game: null, trains: sceneTrains, xforms: null, fx: null, bubbles: null };
+  var scene = { game: null, trains: sceneTrains, riders: null, xforms: null, fx: null, bubbles: null };
 
   function nowMs() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
 
@@ -77,15 +87,11 @@
   }
 
   // ---- 저장 ----
-  function ridersForSave() {     // 손님 모듈이 없는 동안 읽어 온 자료를 그대로 돌려준다(역 수가 같을 때만)
-    var r = S.riders, n = S.game.stations().length;
-    return r && r.q && r.q.length === n ? r : { q: [], c: [], on: [] };
-  }
-
-  function saveNow() {
+    function saveNow() {
     var ex = S.extra, ok;
+    if (S.eduDirty) { S.store.setMeta({ edu: S.edu }); S.eduDirty = false; }
     ok = S.store.write(S.slot, TrainStore.pack({
-      logic: S.game.dump(), riders: ridersForSave(), cam: S.view.camera(), fun: null,
+      logic: S.game.dump(), riders: S.riders.dump(), cam: S.view.camera(), fun: null,
       extra: { shape: ex.shape, w: ex.w, h: ex.h, deco: ex.deco, gap: ex.gap, t: Date.now() }
     }));
     TrainHud.setState({ warn: !ok });
@@ -120,15 +126,75 @@
   // ---- 이벤트 나눠 주기 ----
   function processEvents(tMs) {
     var ev = S.game.takeEvents(), i, e, edited = false, snd;
+    var riderEv = S.riders.handle(ev);
     for (i = 0; i < ev.length; i++) {
       e = ev[i];
       if (e.type === 'lay') { S.strokeLays++; TrainSound.play('lay', { step: e.step }); }
       else if (e.type === 'edit') { edited = true; snd = EDIT_SOUND[e.kind]; if (snd) { TrainSound.play(snd); } }
       else if (e.type === 'depart') { TrainSound.play(WHISTLE[S.game.trains[e.train].kind] || 'whistle'); }
       else if (EVENT_SOUND[e.type]) { TrainSound.play(EVENT_SOUND[e.type]); }
+      if (e.type === 'budget') { onBudget(e); }
+      else if (e.type === 'short') { onShort(e, tMs); }
       if (e.type === 'arrive') { TrainReact.react('station', 'pass', { x: e.x + 0.5, y: e.y + 0.5 }, tMs, 'st' + e.x + ',' + e.y); }
     }
     if (edited) { S.sched.markTrack(); syncHud(); }
+    handleRiderEvents(riderEv, tMs);
+  }
+
+  // 개수가 0인데 그으려 함: 흔들기와 소리는 600ms에 한 번, 손가락 안내 ②는 10초에 한 번
+  function onShort(e, tMs) {
+    if (S.shortAt !== undefined && tMs - S.shortAt < SHORT_GAP_MS) { return; }
+    S.shortAt = tMs;
+    TrainHud.shake('budget', e.kind); TrainSound.play('nope');
+    if (S.hintAt === undefined || tMs - S.hintAt >= BUDGET_HINT_GAP_MS) { S.hintAt = tMs; TrainHud.hint('budget'); }
+  }
+
+  // ---- 개수(EDU) ----
+  function budgetArg(edu) {
+    return { rail: edu.rail, obj: edu.obj, railMax: TrainQuiz.PACE.railMax, objMax: TrainQuiz.PACE.objMax };
+  }
+
+  function showBudget() {
+    var b = S.game.getBudget();
+    TrainHud.setState({ budget: b ? { rail: b.rail, obj: b.obj, railMax: TrainQuiz.PACE.railMax, objMax: TrainQuiz.PACE.objMax } : null });
+  }
+
+  function onBudget(e) {      // logic의 남은 수가 바뀜: 표시와 저장본을 맞춘다
+    var seen = S.store.meta().seen;
+    S.edu.rail = e.rail; S.edu.obj = e.obj; S.eduDirty = true;
+    showBudget();
+    if (S.sched) { S.sched.markMinor(); }
+    if (!seen.budget && (e.rail <= BUDGET_HINT_REMAIN || e.obj <= BUDGET_HINT_REMAIN)) {
+      S.store.setMeta({ seen: { budget: 1 } }); TrainHud.hint('budget');
+    }
+  }
+
+  // ---- 문제 창(EDU 4절) ----
+  function onQuiz(ev) {
+    if (ev.type === 'seen') { S.store.setMeta({ seen: { quiz: 1 } }); return; }
+    S.edu = ev.edu;
+    if (ev.type === 'reward') { S.game.setBudget(budgetArg(S.edu)); }
+    S.store.setMeta({ edu: S.edu }); S.eduDirty = false;
+    wake();
+  }
+
+  function openQuiz(kind) {
+    if (TrainQuizUi.isOpen()) { return; }
+    if (S.game.stroking()) { S.game.strokeCancel(); S.view.touchEnd(0, 0); }
+    S.drag.mode = 'none'; S.input.cancelAll();
+    TrainQuizUi.open(S.edu, kind, onQuiz, { seen: !!S.store.meta().seen.quiz });
+  }
+
+  // ---- 손님과 짐 ----
+  function handleRiderEvents(list, tMs) {
+    var i, e, snd, kind;
+    for (i = 0; i < list.length; i++) {
+      e = list[i]; snd = RIDER_SOUND[e.type]; kind = RIDER_REACT[e.type];
+      if (snd) { TrainSound.play(snd); }
+      if (kind) { TrainReact.react(kind, 'pass', { x: e.x + 0.5, y: e.y + 0.5 }, tMs, 'rd' + e.id); }
+      if (e.type === 'alight' || e.type === 'float') { S.riderAnimUntil = tMs + RIDER_ANIM_MS; }
+    }
+    if (list.length) { S.sched.markMinor(); wake(); }
   }
 
   // ---- 손짓 해석(SPEC 2-1, 2-2). 순서: 기차 -> 역 -> 선로 -> 빈 칸 ----
@@ -178,12 +244,14 @@
     tapCell(Math.floor(c.x), Math.floor(c.y), tMs);
   }
 
+  function drawOn() { return !!TrainHud.config.drawMode; }   // 연필 모드(끌어 긋기)가 켜져 있는가. 꺼져 있으면 한 손가락 끌기는 모두 이동
+
   function strokeAt(sx, sy) { var c = S.view.toCell(sx, sy); return S.game.strokeTo(c.x, c.y); }
 
   function onDragStart(g) {
     var d = S.drag, c;
     d.mode = 'none';
-    if (S.hand) { S.view.touchStart(); S.view.pan(g.x - g.x0, g.y - g.y0); d.mode = 'pan'; d.x = g.x; d.y = g.y; return; }
+    if (S.hand || !drawOn()) { S.view.touchStart(); S.view.pan(g.x - g.x0, g.y - g.y0); d.mode = 'pan'; d.x = g.x; d.y = g.y; return; }
     if (S.view.camera()[2] < MIN_DRAW_Z) { zoomInto(g.x0, g.y0); return; }
     c = S.view.toCell(g.x0, g.y0);
     S.strokeLays = 0;
@@ -225,6 +293,7 @@
 
   function handle(list, tMs) {
     var i, fn;
+    if (TrainQuizUi.isOpen()) { return; }
     for (i = 0; i < list.length; i++) {
       fn = GESTURES[list[i].type];
       if (fn) { fn(list[i], tMs); }
@@ -267,10 +336,10 @@
     S.soundBits = bits; TrainSound.setMode(bits); S.store.setMeta({ snd: bits });
   }
 
-  function chooseTool(tool) { S.tool = tool; S.hand = false; }
+  function chooseTool(tool) { S.tool = (tool === 'draw' && !drawOn()) ? 'piece' : tool; S.hand = false; }
 
   var COMMANDS = {      // 명령 이름 -> 처리(표)
-    home: function () { goHome(); }, gallery: function () { goHome(); }, new: function () { goHome(); },
+    home: function () { goHome(); }, gallery: function () { goHome('shelf'); }, new: function () { goHome('newboard'); },
     sound: function () { setSound(S.soundBits ^ 1); }, bgm: function () { setSound(S.soundBits ^ 2); },
     clear: function () { S.game.clear(); },
     goTrain: function (a, t) { goTrain(t); }, goStation: goStation, viewAll: viewAll,
@@ -281,18 +350,18 @@
     train: function (a) { eachTrain(function (i) { S.game.setKind(i, a); }); },
     speed: function () { S.fast = !S.fast; S.game.setSpeed(S.fast ? SPEED_FAST : SPEED_SLOW); },
     dir: function () { S.dir = -S.dir; eachTrain(function (i) { S.game.reverse(i); }); },
-    go: toggleGo
+    go: toggleGo, quiz: openQuiz
   };
 
   function onCommand(name, arg) {
     var fn = COMMANDS[name];
-    if (fn && S.opened) { fn(arg, nowMs()); processEvents(nowMs()); syncHud(); wake(); }
+    if (fn && S.opened && !TrainQuizUi.isOpen()) { fn(arg, nowMs()); processEvents(nowMs()); syncHud(); wake(); }
   }
 
-  function goHome() {
+  function goHome(start) {     // start: 홈이 처음 보여줄 화면 'shelf' | 'newboard'(생략하면 첫 화면)
     var cb = S.onHome;
     close();
-    if (cb) { cb(); }
+    if (cb) { cb(start); }
   }
 
   // ---- 프레임 ----
@@ -334,6 +403,7 @@
     handle(S.input.tick(tMs), tMs);
     moved = S.game.update(dtMs / 1000);
     processEvents(tMs);
+    handleRiderEvents(S.riders.update(dtMs / 1000), tMs);
     viewMoved = S.view.update(dtMs);
     viewMoved = followTrain() || viewMoved;
     TrainReact.update(tMs);
@@ -344,7 +414,8 @@
     else { scene.xforms = null; scene.fx = null; scene.bubbles = null; }
     more = TrainDraw.frame(scene, S.view, tMs);
     syncChug(); syncHud();
-    if (S.game.running || moved || viewMoved || more || busy || S.view.isMoving()) { S.idle = 0; }
+    TrainHud.setState({ busy: S.input.activeCount() > 0 });
+    if (S.game.running || tMs < S.riderAnimUntil || moved || viewMoved || more || busy || S.view.isMoving()) { S.idle = 0; }
     else { S.idle++; }
     if (S.idle < IDLE_FRAMES) { S.rafId = requestAnimationFrame(frame); }
   }
@@ -359,7 +430,7 @@
     if (S.hudReady) { return; }
     canvas = $('stage');
     TrainDraw.init(canvas);
-    S.input = TrainInput.create({ viewW: window.innerWidth, viewH: window.innerHeight, dragIsTiny: function () { return S.strokeLays <= 1; } });
+    S.input = TrainInput.create({ viewW: window.innerWidth, viewH: window.innerHeight, dragIsTiny: function () { return S.strokeLays <= 1; }, secondAnytime: function () { return S.hand || !drawOn(); } });
     S.input.attach(canvas, function (list) { handle(list, nowMs()); });
     TrainHud.init($('hudRoot'), onCommand);
     window.addEventListener('resize', function () { if (S.opened) { resize(); } });
@@ -369,12 +440,16 @@
     S.hudReady = true;
   }
 
-  function applyParts(parts) {
+  function applyParts(parts, fresh) {
     var ex = parts.extra, tr0;
-    S.extra = ex; S.riders = parts.riders;
+    S.extra = ex;
     S.game = TrainLogic.createGame({ w: ex.w, h: ex.h, shape: ex.shape });
-    S.game.load(parts.logic);
-    scene.game = S.game; S.cellsVer = -1;
+    S.game.load(parts.logic, fresh ? undefined : { fixed: false });
+    S.riders = TrainRiders.create(S.game, { seed: Date.now() % SEED_MOD });
+    if (!fresh) { S.riders.load(parts.riders); }
+    S.edu = TrainQuiz.normalize(S.store.meta().edu); S.eduDirty = false;
+    S.game.setBudget(budgetArg(S.edu)); S.game.takeEvents();
+    scene.game = S.game; scene.riders = S.riders; S.cellsVer = -1;
     tr0 = parts.logic.tr[0];
     S.fast = !!(tr0 && tr0.sp === 1);
     S.game.setSpeed(S.fast ? SPEED_FAST : SPEED_SLOW);
@@ -393,11 +468,13 @@
     var parts = loadParts(work);
     initOnce();
     S.store = opt.store; S.slot = opt.slot; S.onHome = opt.onHome || null;
-    S.tool = 'draw'; S.hand = false; S.dir = 1; S.chugOn = false; S.drag.mode = 'none'; S.stationIdx = -1;
-    applyParts(parts);
+    S.tool = drawOn() ? 'draw' : 'piece'; S.hand = false; S.dir = 1; S.chugOn = false; S.drag.mode = 'none'; S.stationIdx = -1;   // 도구 상태는 저장하지 않으니 옛 선 긋기 상태가 와도 조각 놓기로 시작
+    S.riderAnimUntil = 0;
+    applyParts(parts, !!opt.fresh);
     S.soundBits = TrainSound.mode();
     S.sched = TrainStore.scheduler({ save: saveNow, busy: function () { return S.game.stroking(); }, now: nowMs });
     S.opened = true;
+    showBudget();
     TrainHud.setState({ sound: S.soundBits, speed: S.fast ? 'fast' : 'slow', dir: 1, train: S.game.trains[0] ? S.game.trains[0].kind : 'steam', warn: S.store.failed() });
     quietHud();
     resize();
@@ -409,6 +486,7 @@
 
   function pause() {
     if (!S.opened) { return; }
+    TrainQuizUi.close();
     if (S.game.stroking()) { S.game.strokeEnd(); S.sched.markTrack(); }
     S.drag.mode = 'none'; S.input.cancelAll();
     S.sched.flush();
@@ -425,6 +503,6 @@
 
   window.TrainPlay = {
     open: open, close: close, pause: pause, resume: function () { if (S.opened) { wake(); } },
-    get game() { return S.game; }, get view() { return S.view; }
+    get game() { return S.game; }, get view() { return S.view; }, get riders() { return S.riders; }
   };
 })();

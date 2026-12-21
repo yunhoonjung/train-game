@@ -95,7 +95,7 @@ const has = (s, x, y) => s.split(' ').some(e => e.startsWith(x + ',' + y + ':'))
 const poseOf = t => t.eval(`JSON.stringify(TrainPlay.game.pose(0))`);
 async function openPlay(t, url, w, h) {
   await mobile(t, w, h, 1);
-  await t.send('Page.navigate', { url }); await sleep(1500);
+  await t.send('Page.navigate', { url: url + (url.includes('?') ? '&' : '?') + 'draw=1' }); await sleep(1500);   // 연필 모드는 기본 꺼짐: 선 긋기 시험은 켜서 연다
   await tap(t, await centerOf(t, '.hm-green')); await sleep(900);
 }
 

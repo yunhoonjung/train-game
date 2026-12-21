@@ -34,7 +34,7 @@ function parts(nPieces, rnd, size, t) {
     if (seen[y * w + x]) continue;
     seen[y * w + x] = 1; p.push(x, y, Math.floor(rnd() * 12), Math.floor(rnd() * 4));
   }
-  return { logic: { p, st: [{ x: 1, y: 1, i: 2, n: 'a' }, { x: 2, y: 3, i: 0, n: '' }], sw: [[3, 3, 1]],
+  return { logic: { p, fx: [], st: [{ x: 1, y: 1, i: 2, n: 'a' }, { x: 2, y: 3, i: 0, n: '' }], sw: [[3, 3, 1]],
       tr: [{ k: 'steam', x: 1.5, y: 1.5, from: 0, run: 1, sp: 0 }] },
     riders: { q: [[{ k: 'p', l: 0, to: [5, 5] }], []], c: [4, 0], on: [[{ k: 'c', l: 1, to: null }]] },
     cam: [3.5, 4.5, 40], fun: { a: 1 }, extra: { shape: 'square', w, h: w, t: t || 1000, deco: [['pond', 1, 2]], gap: [[7, 7]] } };
@@ -160,6 +160,13 @@ test('새 판, 복사, 지우기, 되돌리기', () => {
   s.remove(0); s.write(0, work(2)); assert.equal(s.restore(), 2);   // 자리가 찼으면 다른 빈 칸
 });
 
+test('fx(처음 판 칸)는 저장에 실리고, 없으면 빈 배열, 이상한 쌍은 빠진다', () => {
+  const pt = parts(3, mulberry(7)); pt.logic.fx = [1, 1, 2, 2];
+  const w = S.pack(pt); assert.deepEqual(S.unpack(w).logic.fx, [1, 1, 2, 2]);
+  const old = JSON.parse(JSON.stringify(w)); delete old.fx; assert.deepEqual(S.unpack(old).logic.fx, []);
+  const bad = JSON.parse(JSON.stringify(w)); bad.fx = [1, 1, 'x', 2, 999, 0, 5]; assert.deepEqual(S.unpack(bad).logic.fx, [1, 1]);
+  bad.fx = 'zz'; assert.deepEqual(S.unpack(bad).logic.fx, []);
+});
 test('이전 형식(tests/save-v1.json) 불러오기', () => {
   const w = JSON.parse(fs.readFileSync(new URL('./save-v1.json', import.meta.url), 'utf8'));
   const f = fake(); f.d['tg.w.3'] = JSON.stringify(w);

@@ -471,5 +471,105 @@ test('여러 대: load로 기차 2대가 각자 달린다', () => {
   assert.equal(g.pose(5), null); assert.equal(g.reverse(5), false); assert.equal(g.hold(5, 1), false);
 });
 
+// ---- 개수(EDU 1절) ----
+const bud = g => g.getBudget();
+const qev = g => g.takeEvents().filter(e => e.type === 'short' || e.type === 'budget');
+test('개수: setBudget 없으면 제한 없음, null이면 해제, getBudget 복사본', () => {
+  const g = make(); assert.equal(bud(g), null); assert.equal(g.short('rail'), false);
+  draw(g, [[0, 0], [5, 0]]); assert.equal(bud(g), null);
+  g.setBudget({ rail: 3, obj: 1 }); const b = bud(g); b.rail = 99; assert.deepEqual(bud(g), { rail: 3, obj: 1 });
+  g.setBudget(null); assert.equal(bud(g), null); draw(g, [[0, 2], [9, 2]]); assert.equal(Object.keys(links(g)).length, 16);
+  g.setBudget({ rail: 'x', obj: -4 }); assert.deepEqual(bud(g), { rail: 0, obj: 0 });
+});
+test('개수: 긋기는 새 칸 하나당 1, 이미 있는 칸 위는 0, 지우기는 돌려줌, 되돌리기는 반대', () => {
+  const g = make(); g.setBudget({ rail: 20, obj: 5 });
+  assert.equal(draw(g, [[0, 0], [5, 0]]), true); assert.equal(bud(g).rail, 14);
+  draw(g, [[2, 0], [5, 0]]); assert.equal(bud(g).rail, 14);                 // 위로 덧긋기: 0
+  draw(g, [[3, 0], [3, 3]]); assert.equal(bud(g).rail, 11);                 // 교차점 칸은 이미 있음, 새 칸 3개
+  draw(g, [[0, 0], [5, 0]], 'erase'); assert.equal(bud(g).rail, 17);
+  g.undo(); assert.equal(bud(g).rail, 11); g.undo(); assert.equal(bud(g).rail, 14);
+  g.undo(); assert.equal(bud(g).rail, 20); assert.equal(Object.keys(links(g)).length, 0);
+});
+test('개수: 놓기, 돌리기 0, 같은 종류 바꾸기 0, 레일와 역 바꾸기는 한쪽 반환 한쪽 사용', () => {
+  const g = make(); g.setBudget({ rail: 5, obj: 1 });
+  g.place(1, 1, 'straight', 0); assert.deepEqual(bud(g), { rail: 4, obj: 1 });
+  g.rotate(1, 1); g.place(1, 1, 'curve', 0); assert.deepEqual(bud(g), { rail: 4, obj: 1 });
+  g.place(1, 1, 'station', 0); assert.deepEqual(bud(g), { rail: 5, obj: 0 });
+  g.place(1, 1, 'tunnel', 0); assert.deepEqual(bud(g), { rail: 5, obj: 0 });   // 물건끼리 0
+  g.place(2, 1, 'station', 0); assert.equal(g.get(2, 1), null); assert.equal(g.short('obj'), true);
+  assert.ok(qev(g).some(e => e.type === 'short' && e.kind === 'obj'));
+  g.place(1, 1, 'straight', 0); assert.deepEqual(bud(g), { rail: 4, obj: 1 });   // 역 -> 레일
+  g.undo(); assert.deepEqual(bud(g), { rail: 5, obj: 0 }); g.undo(); g.undo();
+  assert.deepEqual(bud(g), { rail: 4, obj: 1 }); g.undo(); g.undo(); g.undo(); assert.deepEqual(bud(g), { rail: 5, obj: 1 });
+});
+test('개수: 0개이면 긋기, 놓기, 레일 바꾸기가 판을 만들지 않고 short를 냄', () => {
+  const g = make(); g.setBudget({ rail: 0, obj: 3 }); g.takeEvents();
+  assert.equal(draw(g, [[0, 0], [4, 0]]), false); assert.equal(g.get(0, 0), null);
+  assert.ok(qev(g).some(e => e.type === 'short' && e.kind === 'rail'));
+  assert.equal(g.place(3, 3, 'straight', 0), false); assert.equal(g.get(3, 3), null); assert.equal(g.canUndo(), false);
+  g.place(3, 3, 'station', 0); g.place(3, 3, 'curve', 0);                  // 역 -> 레일: 레일 -1 인데 0개
+  assert.equal(g.get(3, 3).t, 'station'); assert.deepEqual(bud(g), { rail: 0, obj: 2 });
+  g.erase(3, 3); assert.deepEqual(bud(g), { rail: 0, obj: 3 });            // 0이어도 지우기는 된다
+});
+test('개수: 긋는 도중 모자라면 살 수 있는 앞부분까지, 되짚으면 다시 이어짐, 취소하면 전부 반환', () => {
+  const g = make(); g.setBudget({ rail: 4, obj: 0 }); g.takeEvents();
+  g.strokeStart(0.5, 0.5, 'draw'); g.strokeTo(8.5, 0.5);
+  assert.equal(Object.keys(links(g)).length, 4); assert.equal(bud(g).rail, 0);
+  assert.equal(g.get(3, 0).t, 'straight'); assert.equal(g.get(4, 0), null);
+  assert.equal(g.takeEvents().filter(e => e.type === 'short').length, 1);
+  g.strokeTo(2.5, 0.5); assert.equal(bud(g).rail, 1);                      // 되짚음: 돌려받음
+  g.strokeTo(6.5, 0.5); assert.equal(bud(g).rail, 0);
+  assert.equal(g.strokeCancel(), true); assert.deepEqual(bud(g), { rail: 4, obj: 0 }); assert.equal(g.canUndo(), false);
+  g.strokeStart(0.5, 0.5, 'draw'); g.strokeTo(8.5, 0.5); assert.equal(g.strokeEnd(), true);
+  assert.equal(bud(g).rail, 0); g.undo(); assert.equal(bud(g).rail, 4);
+  draw(g, [[0, 0], [3, 0]]); draw(g, [[0, 0], [3, 0]], 'erase'); assert.equal(bud(g).rail, 4);
+  g.strokeStart(0.5, 0.5, 'erase'); g.strokeTo(0.5, 2.5); g.strokeCancel(); assert.equal(bud(g).rail, 4);
+});
+test('개수: 지우기를 되돌릴 때 모자라면 막히고 기록은 남음', () => {
+  const g = make(); g.setBudget({ rail: 3, obj: 0 }); draw(g, [[0, 0], [3, 0]]); assert.equal(bud(g).rail, 0);
+  g.erase(1, 0); assert.equal(bud(g).rail, 1); g.setBudget({ rail: 0, obj: 0 }); g.takeEvents();
+  assert.equal(g.undo(), false); assert.ok(g.canUndo()); assert.equal(g.get(1, 0), null);
+  assert.ok(qev(g).some(e => e.type === 'short'));
+  g.setBudget({ rail: 1, obj: 0 }); assert.equal(g.undo(), true); assert.notEqual(g.get(1, 0), null); assert.equal(bud(g).rail, 0);
+});
+test('개수: 처음부터 있던(fixed) 칸은 지워도 반환 0, 되돌리면 0, 다시 긋는 것은 일반 칸', () => {
+  const src = make(); draw(src, [[0, 0], [4, 0]]); const data = src.dump();
+  const g = make(); g.load(data); g.setBudget({ rail: 2, obj: 0 });
+  g.erase(1, 0); assert.equal(bud(g).rail, 2); g.undo(); assert.equal(bud(g).rail, 2);
+  g.rotate(2, 0); g.erase(2, 0); assert.equal(bud(g).rail, 2);              // 돌려도 fixed 유지
+  g.place(2, 0, 'straight', 1); assert.equal(bud(g).rail, 1); g.erase(2, 0); assert.equal(bud(g).rail, 2);
+  g.place(3, 0, 'station', 1); assert.deepEqual(bud(g), { rail: 2, obj: -0 + 0 });  // obj 0개: 막힘
+  g.setBudget({ rail: 2, obj: 1 }); g.place(3, 0, 'station', 1); assert.deepEqual(bud(g), { rail: 2, obj: 0 });
+  g.erase(3, 0); assert.deepEqual(bud(g), { rail: 2, obj: 1 });             // 역 칸은 새로 쓴 것이라 돌려줌
+  g.clear(); assert.deepEqual(bud(g), { rail: 2, obj: 1 });
+  const h = make(); h.load(data, { fixed: false }); h.setBudget({ rail: 0, obj: 0 }); h.erase(1, 0); assert.equal(bud(h).rail, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(g.dump())), { p: [], fx: [], st: [], sw: [], tr: [] });   // 저장에 개수 없음, fixed는 fx 좌표만
+  assert.equal(JSON.stringify(make().dump()).includes('rail'), false);
+  assert.deepEqual(g.get(0, 0), null); assert.deepEqual(Object.keys(src.get(0, 0)).sort(), ['r', 't']);
+});
+test('개수: 저장 후 열어도(fixed:false) 처음 판 칸은 fixed, 사용자가 놓은 칸은 일반', () => {
+  const src = make(); draw(src, [[0, 0], [4, 0]]);
+  const g = make(); g.load(src.dump()); g.setBudget({ rail: 0, obj: 0 });
+  g.setBudget({ rail: 1, obj: 0 }); g.place(6, 3, 'straight', 0);   // 사용자 칸
+  const d = JSON.parse(JSON.stringify(g.dump()));
+  assert.ok(d.fx.length === 2 * 5 && !d.fx.join().includes('6,3'));
+  const h = make(); h.load(d, { fixed: false }); h.setBudget({ rail: 0, obj: 0 });
+  h.erase(1, 0); assert.equal(bud(h).rail, 0);                       // 처음 판: 개수 변화 없음
+  h.erase(6, 3); assert.equal(bud(h).rail, 1);                       // 사용자 칸: 돌려줌
+  const o = make(); o.load({ p: d.p }, { fixed: false }); o.setBudget({ rail: 0, obj: 0 }); o.erase(1, 0); assert.equal(bud(o).rail, 1);  // 이전 저장(fx 없음)
+});
+test('개수: 최대치를 넘는 몫은 버리고, 모두 지우기는 지운 만큼', () => {
+  const g = make(); g.setBudget({ rail: 10, obj: 0, railMax: 12 }); draw(g, [[0, 0], [5, 0]]); assert.equal(bud(g).rail, 4);
+  g.clear(); assert.equal(bud(g).rail, 10); g.setBudget({ rail: 11, obj: 0, railMax: 12 }); draw(g, [[0, 0], [5, 0]]);
+  g.setBudget({ rail: 12, obj: 0, railMax: 12 }); g.erase(0, 0); assert.equal(bud(g).rail, 12);
+  g.setBudget({ rail: 99, obj: 99, railMax: 30, objMax: 10 }); assert.deepEqual(bud(g), { rail: 30, obj: 10 });
+});
+test('개수: 판 크기 128x128에서도 긋기가 느려지지 않음', () => {
+  const g = make({ w: 128, h: 128 }); g.setBudget({ rail: 30, obj: 0 }); const t0 = Date.now();
+  for (let i = 0; i < 200; i++) { draw(g, [[0, i % 100], [60, i % 100]]); g.undo(); }
+  assert.ok(Date.now() - t0 < 1500, String(Date.now() - t0)); assert.equal(bud(g).rail, 30);
+  draw(g, [[0, 0], [127, 0]]); assert.equal(bud(g).rail, 0); assert.equal(Object.keys(links(g)).length, 30);
+});
+
 console.log(failed ? failed + '개 실패' : '모두 통과');
 process.exit(failed ? 1 : 0);

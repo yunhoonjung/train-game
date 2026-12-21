@@ -8,6 +8,7 @@ DOM은 attach()에서만 쓴다. feed()는 가짜 이벤트로 Node에서 시험
   inp.cancelAll() -> 손짓 배열       // 화면이 숨겨질 때 등. 진행 중인 손짓을 취소로 끝낸다
   inp.attach(el, onGestures)         // 브라우저 전용. 포인터 이벤트를 feed에 넘기고 결과를 onGestures(배열)로 준다
   inp.activeCount() -> 판에 닿아 있고 무시되지 않는 손가락 수
+옵션 secondAnytime(): 이동 전용 모드에서 true. 끌기 중 둘째 손가락이 150ms 뒤에 닿아도 두 손가락(확대/이동)으로 넘어간다. 기본 false.
 옵션 dragIsTiny(): 긋기를 시작한 직후 바뀐 칸이 1개 이하이면 true(SPEC 2-3 6번). 기본은 항상 true.
 
 손짓(배열 원소, 좌표 px, 시각 ms):
@@ -67,6 +68,7 @@ DOM은 attach()에서만 쓴다. feed()는 가짜 이벤트로 Node에서 시험
     opts = opts || {};
     var viewW = opts.viewW || 1000, viewH = opts.viewH || 600;
     var dragIsTiny = opts.dragIsTiny || function () { return true; };
+    var secondAnytime = opts.secondAnytime || function () { return false; };   // true면 끌기(이동) 중 둘째 손가락이 언제 닿아도 두 손가락으로 넘어간다
 
     // ---- 상태: 손가락 목록(id -> finger)과 두 손가락 상태
     // finger = {id, x0, y0 (움직임 기준 자리), x, y, t0, edge, state, maxMove, longFired, noTap, dragT, track}
@@ -124,7 +126,7 @@ DOM은 attach()에서만 쓴다. feed()는 가짜 이벤트로 Node에서 시험
       var n = countActive();
       if (twoLock || n >= MAX_FINGERS) { newFinger(ev, 'ignored'); return; }
       if (n === 1 && other.state === 'drag') {
-        if (ev.t - other.dragT <= SECOND_CANCEL_MS && dragIsTiny()) {   // 2-3의 6번: 긋기를 취소하고 두 손가락으로 판정
+        if ((ev.t - other.dragT <= SECOND_CANCEL_MS || secondAnytime()) && dragIsTiny()) {   // 2-3의 6번: 긋기를 취소하고 두 손가락으로 판정
           emit({ type: 'dragCancel', id: other.id, reason: 'second' });
           other.state = 'pending'; other.x0 = other.x; other.y0 = other.y; other.t0 = ev.t;
           other.maxMove = 0; other.noTap = true; other.edge = false;

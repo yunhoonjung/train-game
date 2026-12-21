@@ -26,3 +26,40 @@
 .hud-holding .hud-ring circle { stroke-dashoffset: 0; -webkit-transition: stroke-dashoffset 600ms linear; transition: stroke-dashoffset 600ms linear; }
 .hud-go .hud-face { background: -webkit-linear-gradient(315deg, #e8ffe9, #a5e0a8); background: linear-gradient(135deg, #e8ffe9, #a5e0a8); }
 .hud-go.hud-run .hud-face { background: -webkit-linear-gradient(315deg, #ffeceb, #f2aaa6); background: linear-gradient(135deg, #ffeceb, #f2aaa6); }
+
+/* ---- 개수 표시(EDU 2~3절). 칸 자체(.hud-cell)는 크기가 안 변하고 안쪽 body만 오른쪽 위를 잡고 커진다 ---- */
+.hud-cell { z-index: 1; }
+.hud-cbody { position: absolute; left: 0; top: 0; width: 100%; height: 100%; -webkit-transform-origin: 100% 0; transform-origin: 100% 0; }
+.hud-cfx { position: absolute; left: 0; top: 0; width: 100%; height: 100%; box-sizing: border-box; border: 3px solid rgba(255,255,255,0.9); border-radius: 14px; opacity: 0.85;
+  background: -webkit-linear-gradient(315deg, #ffffff, #d3dde8); background: linear-gradient(135deg, #ffffff, #d3dde8); box-shadow: 0 4px 0 #8e9db0, 2px 6px 8px rgba(0,0,0,0.3); }
+.hud-cicon { position: absolute; left: 4px; top: 50%; width: 44px; height: 44px; margin-top: -22px; }
+.hud-cicon svg { display: block; width: 100%; height: 100%; }
+.hud-cnum { position: absolute; right: 8px; top: 0; height: 100%; min-width: 40px; text-align: right; font: bold 34px/58px sans-serif; color: #fff;
+  text-shadow: -2px -2px 0 #1c2b3a, 2px -2px 0 #1c2b3a, -2px 2px 0 #1c2b3a, 2px 2px 0 #1c2b3a, 0 2px 0 #1c2b3a, 0 -2px 0 #1c2b3a, 2px 0 0 #1c2b3a, -2px 0 0 #1c2b3a; }
+.hud-bsmall .hud-cicon { width: 34px; height: 34px; margin-top: -17px; left: 3px; }
+.hud-bsmall .hud-cnum { font-size: 28px; line-height: 50px; right: 6px; min-width: 32px; }
+.hud-low .hud-cfx { opacity: 1; } .hud-low .hud-cnum { color: #ff9800; }
+.hud-zero .hud-cfx { opacity: 1; } .hud-zero .hud-cnum { color: #9aa5b1; }
+.hud-zero .hud-cicon { opacity: 0.25; }
+.hud-cask { display: none; position: absolute; left: 4px; top: 50%; width: 36px; height: 36px; margin-top: -18px; border-radius: 8px; background: #fff3c4; border: 3px solid #ff9800; box-sizing: border-box; color: #e65100; font: bold 24px/30px sans-serif; text-align: center; }
+.hud-zero .hud-cask { display: block; }
+.hud-cstar { display: none; position: absolute; left: 2px; top: -6px; color: #ffc107; font: 22px/22px sans-serif; text-shadow: 0 1px 0 #b8741a, 0 0 4px #fff; }
+.hud-full .hud-cstar { display: block; }
+.hud-cglow { position: absolute; right: 2px; top: 50%; width: 52px; height: 52px; margin-top: -26px; border-radius: 50%; background: #fff; opacity: 0; pointer-events: none; }
+.hud-glowing { -webkit-animation: hudGlow 400ms linear; animation: hudGlow 400ms linear; }
+@-webkit-keyframes hudGlow { 0% { opacity: 0; } 25% { opacity: 0.9; } 50% { opacity: 0; } 75% { opacity: 0.9; } 100% { opacity: 0; } }
+@keyframes hudGlow { 0% { opacity: 0; } 25% { opacity: 0.9; } 50% { opacity: 0; } 75% { opacity: 0.9; } 100% { opacity: 0; } }
+.hud-bshort { -webkit-animation: hudBShort 300ms linear; animation: hudBShort 300ms linear; }
+@-webkit-keyframes hudBShort { 0%,100% { -webkit-transform: translateX(0); } 17% { -webkit-transform: translateX(-6px); } 33% { -webkit-transform: translateX(6px); } 50% { -webkit-transform: translateX(-6px); } 67% { -webkit-transform: translateX(6px); } 83% { -webkit-transform: translateX(-6px); } }
+@keyframes hudBShort { 0%,100% { transform: translateX(0); } 17% { transform: translateX(-6px); } 33% { transform: translateX(6px); } 50% { transform: translateX(-6px); } 67% { transform: translateX(6px); } 83% { transform: translateX(-6px); } }
+.hud-bidle, .hud-bfull { -webkit-animation: hudBIdle 300ms linear; animation: hudBIdle 300ms linear; }
+@-webkit-keyframes hudBIdle { 0%,100% { -webkit-transform: translateX(0); } 25% { -webkit-transform: translateX(-4px); } 50% { -webkit-transform: translateX(4px); } 75% { -webkit-transform: translateX(-4px); } }
+@keyframes hudBIdle { 0%,100% { transform: translateX(0); } 25% { transform: translateX(-4px); } 50% { transform: translateX(4px); } 75% { transform: translateX(-4px); } }
+.hud-hop { -webkit-animation: hudHop 300ms ease-out; animation: hudHop 300ms ease-out; }
+@-webkit-keyframes hudHop { 0%,100% { -webkit-transform: translateY(0); } 40% { -webkit-transform: translateY(-7px); } }
+@keyframes hudHop { 0%,100% { transform: translateY(0); } 40% { transform: translateY(-7px); } }
+.hud-finger { position: absolute; width: 56px; height: 56px; pointer-events: none; z-index: 3; opacity: 0; }
+.hud-finger svg { display: block; width: 100%; height: 100%; }
+.hud-tap2 { -webkit-animation: hudTap 1600ms ease-in-out 2; animation: hudTap 1600ms ease-in-out 2; }
+@-webkit-keyframes hudTap { 0% { opacity: 0; -webkit-transform: translate(14px,24px); } 15% { opacity: 1; -webkit-transform: translate(0,6px); } 30% { -webkit-transform: translate(0,0); } 45% { -webkit-transform: translate(0,8px); } 60% { -webkit-transform: translate(0,0); } 75% { opacity: 1; -webkit-transform: translate(0,6px); } 100% { opacity: 0; -webkit-transform: translate(14px,24px); } }
+@keyframes hudTap { 0% { opacity: 0; transform: translate(14px,24px); } 15% { opacity: 1; transform: translate(0,6px); } 30% { transform: translate(0,0); } 45% { transform: translate(0,8px); } 60% { transform: translate(0,0); } 75% { opacity: 1; transform: translate(0,6px); } 100% { opacity: 0; transform: translate(14px,24px); } }

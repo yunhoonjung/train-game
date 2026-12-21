@@ -6,7 +6,7 @@
           {kind:'open', n}               n번 칸 작품을 연다(놀기로 마지막 작품, 보관함에서 한 칸)
           {kind:'new', n, boardId}       n번 빈 칸에 boardId('eight'|'ring'|'scurve'|'empty') 판을 새로 만들어 연다
           {kind:'missions'}              미션 버튼(opt.missions가 true일 때만 보임)
-        opt = {missions: false}
+        opt = {missions: false, start: 'shelf'|'newboard'(생략하면 첫 화면)}
      close()            화면을 숨기고 움직임을 멈춘다.   isOpen() -> 보이는가
      resize()           화면 크기가 바뀌었을 때 다시 배치한다(열려 있는 동안 window resize도 스스로 듣는다)
    화면: 'title' 첫 화면, 'shelf' 보관함, 'newboard' 새 판 고르기. 한 번에 하나만 보인다.
@@ -637,6 +637,8 @@
     S.rootEl.hidden = false; S.open = true;
     S.trainX = -1;      // 첫 그리기 때 화면 안 적당한 자리로 정함
     showScreen('title');
+    if (S.opt.start === 'shelf') { openShelf(false, null); }          // 놀이 화면의 보관함 버튼: 바로 보관함
+    else if (S.opt.start === 'newboard') { openNewBoard(-1, 'title', false); }   // 새 판 버튼: 바로 새 판 고르기
   }
   function close() {
     var sh = S.shelf;

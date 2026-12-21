@@ -56,7 +56,7 @@
       return o;
     });
     var work = { v: VERSION, shape: ex.shape || 'square', w: ex.w || lg.w, h: ex.h || lg.h, t: ex.t || 0,
-      p: (lg.p || []).slice(), st: st, sw: copyJson(lg.sw || []), tr: tr,
+      p: (lg.p || []).slice(), fx: (lg.fx || []).slice(), st: st, sw: copyJson(lg.sw || []), tr: tr,
       cam: parts.cam ? parts.cam.slice() : null, deco: copyJson(ex.deco || []), gap: copyJson(ex.gap || []) };
     if (parts.fun !== undefined && parts.fun !== null) { work.fun = copyJson(parts.fun); }
     return work;
@@ -71,6 +71,14 @@
           k < 0 || k >= PIECE_KINDS || r < 0 || r > maxR || seen[key]) { counter.n++; continue; }
       seen[key] = 1; out.push(x, y, k, r);
     }
+    return out;
+  }
+
+  // fx: 처음 판 칸 좌표 x,y 쌍. 선택 항목이라 없으면 빈 배열(이전 저장 그대로 열림). 이상한 쌍은 뺀다
+  function cleanFx(fx, w, h) {
+    var out = [], i;
+    if (!Array.isArray(fx)) { return out; }
+    for (i = 0; i + 1 < fx.length; i += 2) { if (inBoard(fx[i], fx[i + 1], w, h)) { out.push(fx[i], fx[i + 1]); } }
     return out;
   }
 
@@ -125,7 +133,7 @@
     hex = work.shape === 'hex';
     s = splitStations(work.st, w, h, n); t = splitTrains(work.tr, w, h, n);
     parts = {
-      logic: { p: cleanPieces(work.p, w, h, hex, n), st: s.st, sw: cleanSwitches(work.sw, w, h, n), tr: t.tr },
+      logic: { p: cleanPieces(work.p, w, h, hex, n), fx: cleanFx(work.fx, w, h), st: s.st, sw: cleanSwitches(work.sw, w, h, n), tr: t.tr },
       riders: { q: s.q, on: t.on, c: s.c },
       cam: Array.isArray(work.cam) && work.cam.length >= 3 && work.cam.slice(0, 3).every(isNum) ? work.cam.slice(0, 3) : null,
       fun: isObj(work.fun) ? work.fun : null,
