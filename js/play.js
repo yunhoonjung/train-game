@@ -140,6 +140,7 @@
       if (e.type === 'lay') { S.strokeLays++; TrainSound.play('lay', { step: e.step }); }
       else if (e.type === 'edit') { edited = true; snd = EDIT_SOUND[e.kind]; if (snd) { TrainSound.play(snd); } }
       else if (e.type === 'depart') { TrainSound.play(WHISTLE[S.game.trains[e.train].kind] || 'whistle'); }
+      else if (e.type === 'note') { TrainSound.play('note' + e.n); }
       else if (EVENT_SOUND[e.type]) { TrainSound.play(EVENT_SOUND[e.type]); }
       if (e.type === 'switch' && S.sched) { S.sched.markTrack(); }  // 분기만 바꿔도 자동 저장 예약
       if (e.type === 'budget') { onBudget(e); }
@@ -227,22 +228,12 @@
     if (p) { TrainReact.react('train', 'tap', { x: p.x, y: p.y }, tMs, 'train' + i); }
   }
 
-  // 분기(Y, 교차) 톡 = 전환(SPEC 2-3의 2번). 지우개일 때는 부르지 않는다. 분기가 아니면 false
+  // + 분기 톡 = 3상태 순환 전환(크로스, 좌상-우하, 좌하-우상). 같은 카드를 든 채 톡해도 전환(돌려도 같은 모양이라 회전 없음). 지우개일 때는 부르지 않는다. 분기가 아니면 false
   function tapSwitch(x, y, tMs) {
     var r = S.game.toggleSwitch(x, y);
     if (!r) { return false; }
     if (r === 'reserved') { addMark(x, y, 'wait', MARK_WAIT_MS, tMs); }
     if (r !== 'now') { TrainSound.play('tap'); }      // 바로 바뀌면 switch 이벤트가 소리를 낸다
-    return true;
-  }
-
-  // 같은 분기 카드를 든 채 놓인 분기를 톡 = 90도 회전. 교차(돌려도 같은 모양)는 false라 전환으로 넘어간다.
-  // 차량이 걸친 칸은 회전이 막히므로 안 되는 소리만 낸다
-  function tapSpin(x, y) {
-    var g = S.game, p = g.get(x, y);
-    if (p.t === 'cross') { return false; }
-    if (g.rotate(x, y)) { return true; }
-    TrainSound.play('nope');
     return true;
   }
 
@@ -254,7 +245,6 @@
   function tapCell(x, y, tMs) {
     var g = S.game, p = g.get(x, y), isStation = !!p && p.t === 'station', rule = S.mis ? TrainMissions.cellRule(S.mis.m, x, y) : null;
     if (rule === 'blocked') { tapLocked(x, y, rule); return; }
-    if (S.tool === 'piece' && p && p.t === S.piece && (!rule || rule === 'turn') && S.game.switchAt(x, y) && tapSpin(x, y)) { return; }
     if (S.tool !== 'erase' && tapSwitch(x, y, tMs)) { return; }
     if (isStation && S.tool !== 'erase') {
       TrainSound.play('bell'); TrainReact.react('station', 'tap', { x: x + 0.5, y: y + 0.5 }, tMs, 'st' + x + ',' + y);
@@ -485,6 +475,7 @@
     var el = document.createElement('div');
     el.className = 'pl-mark pl-' + kind;
     document.body.appendChild(el);
+    if (kind === 'tap') { el.innerHTML = TrainMissionUi.fingerSvg(); }
     S.marks.push({ el: el, x: x, y: y, kind: kind, until: tMs + ms });
     wake();
   }
@@ -541,11 +532,13 @@
   }
 
   function missionHint() {          // 전구: 아직 안 맞는 정답 칸을 반짝이게
-    var h = S.mis && !S.mis.cleared ? TrainMissions.hint(S.mis.m, S.game) : null;
-    if (!h) { TrainSound.play('nope'); return; }
+    var live = S.mis && !S.mis.cleared, h = live ? TrainMissions.hint(S.mis.m, S.game) : null;
+    var sw = live ? TrainMissions.hintSwitch(S.mis.m, S.game) : null;     // 분기를 톡해야 하면 그 칸에 손가락
+    if (!h && !sw) { TrainSound.play('nope'); return; }
     S.mis.hints++;
     TrainSound.play('tap');
-    addMark(h.x, h.y, 'hint', MARK_HINT_MS, nowMs());
+    if (h) { addMark(h.x, h.y, 'hint', MARK_HINT_MS, nowMs()); }
+    if (sw) { addMark(sw.x, sw.y, 'tap', MARK_HINT_MS, nowMs()); }
   }
 
   function startMission(cfg) {

@@ -6,8 +6,8 @@ const require = createRequire(import.meta.url);
 const L = require('../js/logic.js');
 const M = require('../js/missions.js');
 
-const TYPES = ['straight', 'curve', 'station', 'tunnel', 'cross', 'yl', 'yr', 'yt'];
-const PERIOD = [2, 4, 2, 2, 1, 4, 4, 4];
+const TYPES = ['straight', 'curve', 'station', 'tunnel', 'cross'];
+const PERIOD = [2, 4, 2, 2, 1];
 let failed = 0, passed = 0;
 function test(name, fn) {
   try { fn(); passed++; console.log('PASS ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n' + e.stack); }
@@ -33,7 +33,8 @@ function put(g, m, x, y, kind, r) {
 // 정답 분기 상태로 돌린다(solSw). skipSw: 이 번호의 분기는 건드리지 않음
 function setSwitches(g, m, skipSw) {
   (m.solSw || []).forEach((e, i) => {
-    if (i !== skipSw && g.switchAt(e[0], e[1]).state !== e[2]) { assert.equal(g.toggleSwitch(e[0], e[1]), 'now'); }
+    if (i === skipSw) { return; }
+    for (let n = 0; n < 3 && g.switchAt(e[0], e[1]).state !== e[2]; n++) { assert.equal(g.toggleSwitch(e[0], e[1]), 'now'); }
   });
 }
 function layout(g, m, sol, skip, skipSw) {
@@ -155,6 +156,45 @@ test('5번: 연못 칸에 놓는 정답이 없다(자료 검사가 잡아냄)', 
   const bad = M.get(5);
   bad.solution = bad.solution.concat([3, 2, 0, 0]);
   assert.ok(M.validate(bad).length > 0);
+});
+
+// ---- + 분기 3상태 (2026-12-21) ----
+test('미션 자료에 Y(5,6,7)가 없고, 분기 미션은 모두 cross 고정 칸을 가진다', () => {
+  all.forEach(m => {
+    for (let k = 2; k < m.fixed.length; k += 4) assert.ok(m.fixed[k] <= 4, m.id + '번 고정 칸 종류 ' + m.fixed[k]);
+    for (let k = 2; k < m.solution.length; k += 4) assert.ok(m.solution[k] <= 4);
+  });
+  const sw8 = missions8.filter(m => m.sw);
+  assert.deepEqual(sw8.map(m => m.id), [104, 105, 110, 111, 112]);
+  sw8.forEach(m => m.sw.forEach(e => { assert.equal(m.fixed.slice(0).some((v, k) => k % 4 === 0 && v === e[0] && m.fixed[k + 1] === e[1] && m.fixed[k + 2] === 4), true, m.id + '번 분기 칸은 고정 cross'); assert.ok([0, 1, 2].includes(e[2])); }));
+});
+missions8.filter(m => m.solSw).forEach(m => {
+  m.solSw.forEach((e, i) => [0, 1, 2].filter(v => v !== e[2]).forEach(v => {
+    test(m.id + '번 분기 ' + i + '번이 상태 ' + v + '(정답 ' + e[2] + ' 아님)이면 안 풀림', () => {
+      const g = fresh(m); layout(g, m, m.solution, -1, i);
+      for (let n = 0; n < 3 && g.switchAt(e[0], e[1]).state !== v; n++) g.toggleSwitch(e[0], e[1]);
+      assert.equal(M.check(g, m), false);
+    });
+  }));
+});
+missions8.filter(m => m.id === 105).forEach(m => {
+  test(m.id + '번 달리는 중 톡을 한 번 덜 하면 안 풀림(아래 길은 두 번 톡)', () => {
+    const g = fresh(m), less = Object.assign({}, m, { plan: m.plan.slice(0, m.plan.length - 1) });
+    layout(g, m, m.solution);
+    assert.equal(M.check(g, less), false);
+  });
+});
+test('분기 힌트: 정답 상태가 아니면 그 칸, 맞으면 null(solSw와 plan 모두)', () => {
+  const m = M.get(110), g = fresh(m); layout(g, m, m.solution, -1, 0);
+  assert.equal(g.switchAt(3, 2).state, 2);   // 처음 2, 정답 0
+  assert.deepEqual(M.hintSwitch(m, g), { x: 3, y: 2 });
+  g.toggleSwitch(3, 2); assert.equal(g.switchAt(3, 2).state, 0);   // 2→0
+  assert.equal(M.hintSwitch(m, g), null);   // 6,2는 layout이 이미 정답(2)으로
+  g.toggleSwitch(6, 2); assert.deepEqual(M.hintSwitch(m, g), { x: 6, y: 2 });
+  const p = M.get(105), h = fresh(p);
+  assert.deepEqual(M.hintSwitch(p, h), { x: 4, y: 2 });
+  h.toggleSwitch(4, 2); assert.deepEqual(M.hintSwitch(p, h), { x: 4, y: 2 });   // 한 번 톡했지만 두 번 필요
+  h.toggleSwitch(4, 2); assert.equal(M.hintSwitch(p, h), null);
 });
 
 console.log('통과 ' + passed + ' / 실패 ' + failed);

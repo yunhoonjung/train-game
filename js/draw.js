@@ -20,11 +20,11 @@
       view = TrainView 객체에서 camera() -> [cx, cy, z], toScreen(cx, cy) -> {x, y}만 쓴다.
   invalidate()                   정적 층을 버린다(장식 모양이나 판이 통째로 바뀔 때).
   thumb(work, ctx, wPx, hPx)     작은 미리보기를 ctx의 (0,0)에서 wPx x hPx로 그린다. 매번 그리므로 한 번 그려 캐시해서 쓴다.
-      work = { pieces: [{x, y, t, r}] } 또는 { p: [x, y, 종류번호, r, ...] }(저장 형식). 종류번호 0 직선 1 곡선 2 역 3 터널 4 교차.
+      work = { pieces: [{x, y, t, r}] } 또는 { p: [x, y, 종류번호, r, ...] }(저장 형식). 종류번호 0 직선 1 곡선 2 역 3 터널 4 교차(+ 분기) 8 음악 선로. 5 6 7(옛 Y)은 그리지 않는다.
   drawVehicle(ctx, kind, x, y, angle, z)   기차 한 량을 px 좌표에 그린다(첫 화면과 묶음 버튼용). kind: steam diesel fast car1 car2
   drawTileGrid(ctx, cells)       칸 외곽선. cells = [[[x,y], ...], ...] 칸마다 꼭짓점 px. 4각과 6각이 같다.
-분기(SPEC 8-2): Y분기와 교차의 레일은 정적 층에 굽지 않고(자갈과 침목만 굽는다) 매 프레임 따로 그린다. game.switchAt(x,y)의 state를
-  읽어 열린 길은 밝은 레일 + 노란 화살표, 닫힌 길은 흐린 레일(Y는 줄기 쪽이 떨어짐), 분기점에 둥근 손잡이, 자동 분기는 톱니 표시.
+분기(SPEC 8-2): +분기(교차)의 레일은 정적 층에 굽지 않고(자갈과 침목만 굽는다) 매 프레임 따로 그린다. game.switchAt(x,y)의 state를
+  읽어 열린 길은 밝은 레일 + 노란 화살표, 닫힌 길(3상태의 나머지 길)은 흐린 레일, 분기점에 둥근 손잡이.
   state가 바뀐 것을 스스로 알아채 180ms 전환(레일이 밀려 붙고 화살표가 돌며 튐)을 그린다. 전환 중과 예약 대기 중에는 frame()이 true를 돌려준다.
 의존: TrainLogic(linkGeometry, pointAt, SHAPES). 6각은 꼭짓점 목록과 기하만 있으면 되도록 칸 모양에 독립이다(역 방향은 4각만). */
 (function (root) {
@@ -44,17 +44,15 @@
   var DECOR_TREE = 0.14, DECOR_TREE_NEAR = 0.07, DECOR_BUSH = 0.06, DECOR_FLOWER = 0.05, DECOR_ROCK = 0.02;
   var DECOR_HOUSE = 0.015, DECOR_POND = 0.01;
   var SW_ANIM_MS = 180;         // 분기 전환 애니메이션
-  var SW_GAP = 0.15;            // 닫힌 Y 가지가 줄기 쪽에서 떨어지는 길이(길 비율)
-  var SW_CLOSED_ALPHA = 0.45;   // 닫힌 길 레일 투명도
+  var SW_CLOSED_ALPHA = 0.3;    // 닫힌 길 레일 투명도
   var SW_ARROW_LEN = 0.42, SW_ARROW_MIN = 24, SW_ARROW_POP = 0.2;   // 화살표 길이(칸), 최소 px, 튀는 크기
   var SW_KNOB_R = 0.14, SW_KNOB_MIN = 10;     // 손잡이 반지름(칸), 최소 px
-  var SW_AUTO_R = 0.14, SW_AUTO_POS = 0.3;    // 톱니 반지름(칸, 지름 0.28), 칸 가운데에서 왼쪽 위로(칸)
   var SW_BLINK_MS = 400;        // 예약 대기 중 화살표 깜빡임
   var SW_POLY_N = 12;           // 분기 레일 한 길을 나누는 구간 수
   var RAIL_OFFSET = 0.16;       // 레일 중심선에서 옆으로(칸)
   var TAU = Math.PI * 2;
-  var TYPE_NAMES = ['straight', 'curve', 'station', 'tunnel', 'cross'];   // 저장 번호 순서(logic.js PIECES와 같다)
-  var TYPE_LINKS = { straight: [[1, 3]], curve: [[0, 1]], station: [[1, 3]], tunnel: [[1, 3]], cross: [[1, 3], [0, 2]] };
+  var TYPE_NAMES = ['straight', 'curve', 'station', 'tunnel', 'cross', null, null, null, 'mu'];   // 저장 번호 순서(logic.js PIECES와 같다). 5~7은 옛 Y분기라 그리지 않는다
+  var TYPE_LINKS = { straight: [[1, 3]], curve: [[0, 1]], station: [[1, 3]], tunnel: [[1, 3]], cross: [[1, 3], [0, 2]], mu: [[1, 3]] };
 
   // ---- 상태(캐시) ----
   var canvas = null, ctx = null, viewW = 0, viewH = 0, dpr = 1;
@@ -147,7 +145,7 @@
     else if (work.p) { for (i = 0; i + 3 < work.p.length; i += 4) { raw.push({ x: work.p[i], y: work.p[i + 1], t: work.p[i + 2], r: work.p[i + 3] }); } }
     for (i = 0; i < raw.length; i++) {
       p = raw[i]; t = typeof p.t === 'number' ? TYPE_NAMES[p.t] : p.t;
-      if (!TYPE_LINKS[t]) { continue; }
+      if (!t || !TYPE_LINKS[t]) { continue; }
       items.push({ x: p.x, y: p.y, t: t, links: rotLinks(TYPE_LINKS[t], p.r || 0) });
       minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
     }
@@ -747,15 +745,15 @@
     }
   }
 
-  /* ---------- 분기(Y분기, 교차): 레일, 손잡이, 화살표, 톱니를 매 프레임 따로 그린다 (SPEC 8-2) ----------
+  /* ---------- 분기(+ 교차 3상태): 레일, 손잡이, 화살표를 매 프레임 따로 그린다 (SPEC 8-2) ----------
      자갈과 침목은 정적 층에 이미 있다. 여기서는 레일만 그리므로 분기가 바뀌어도 정적 층은 건드리지 않는다.
      상태가 바뀐 것은 switchAt의 state를 이전 프레임과 비교해 알아챈다(switch 이벤트를 따로 받지 않는다). */
-  var RAIL_OPEN = [[6.4, 'rgba(0,0,0,0.32)', 1.8, 2.4], [6.0, '#4f5b67', 0, 0], [4.0, '#bcc8d1', -0.7, -0.8], [1.5, '#f6fbff', -1.1, -1.3]];
+  var RAIL_OPEN = [[10.5, 'rgba(255,214,64,0.5)', 0, 0], [6.4, 'rgba(0,0,0,0.32)', 1.8, 2.4], [6.0, '#4f5b67', 0, 0], [4.0, '#bcc8d1', -0.7, -0.8], [1.5, '#f6fbff', -1.1, -1.3]];
   var RAIL_DIM = [[6.0, '#6f7780', 0, 0], [4.0, '#a3acb4', -0.7, -0.8]];   // [굵기(차량 단위), 색, 옮김x, 옮김y]
-  var ARROW_FRAC = 0.7, KNOB_FRAC = 0.25, ARROW_CROSS = 0.26, ARROW_CROSS_MIN = 16;   // 길 위 위치(0 = 줄기 쪽), 교차 화살표 크기
+  var ARROW_STRAIGHT_FRAC = 0.27, ARROW_CURVE_FRAC = 0.5, ARROW_CROSS = 0.26, ARROW_CROSS_MIN = 16;   // 화살표 길 위 위치(0 = 칸 가장자리), 크기. 곧은 길은 가운데 손잡이를 피해 가장자리 쪽
   var polyCache = {};
   var swPt = { x: 0, y: 0, tx: 1, ty: 0 };          // ptOn 결과(재사용)
-  var swRec = {}, swRecGame = null;                 // 칸별 {s: 마지막으로 본 상태, t0: 바뀐 시각(ms)}
+  var swRec = {}, swRecGame = null;                 // 칸별 {s: 마지막으로 본 상태, from: 그 전 상태, t0: 바뀐 시각(ms)}
   var lkA = 0, lkB = 0;                             // linkEnds 결과(재사용)
 
   function polyOf(a, b) {                           // 길 a->b를 같은 간격으로 나눈 점과 방향(한 번만 만든다)
@@ -776,10 +774,7 @@
     swPt.x = cx + (poly.x[i] + (poly.x[i + 1] - poly.x[i]) * t - ty * off) * C;
     swPt.y = cy + (poly.y[i] + (poly.y[i + 1] - poly.y[i]) * t + tx * off) * C;
   }
-  function linkEnds(link, r, stem) {                // 회전 r을 적용. 줄기가 있으면 줄기 쪽이 lkA
-    lkA = (link[0] + r) % 4; lkB = (link[1] + r) % 4;
-    if (stem >= 0 && lkB === stem) { lkB = lkA; lkA = stem; }
-  }
+  function linkEnds(link) { lkA = link[0]; lkB = link[1]; }
   /* 길의 f0~f1 구간 레일 두 줄을 styles 순서대로 긋는다 */
   function railRun(c, poly, cx, cy, C, f0, f1, styles) {
     var k = C / VEHICLE_UNIT, i, m, o, st, f;
@@ -795,11 +790,10 @@
       c.lineWidth = st[0] * k; c.strokeStyle = st[1]; c.stroke();
     }
   }
-  /* 길 하나: open 0(닫힘)~1(열림). Y(gap)는 닫히면 줄기 쪽 끝이 떨어진다 */
-  function drawSwLink(c, poly, cx, cy, C, open, gap) {
-    var f0 = gap ? SW_GAP : 0;
-    if (open < 1) { c.globalAlpha = SW_CLOSED_ALPHA; railRun(c, poly, cx, cy, C, f0, 1, RAIL_DIM); }
-    if (open > 0) { c.globalAlpha = open; railRun(c, poly, cx, cy, C, gap ? f0 * (1 - open) : 0, 1, RAIL_OPEN); }
+  /* 길 하나. pass 0은 닫힌 정도(1-open)만큼 흐린 레일, pass 1은 열린 정도(open)만큼 밝은 레일. 흐린 것을 모두 먼저 그려야 밝은 길이 덮이지 않는다 */
+  function drawSwLink(c, poly, cx, cy, C, open, pass) {
+    if (pass === 0 && open < 1) { c.globalAlpha = SW_CLOSED_ALPHA * (1 - open); railRun(c, poly, cx, cy, C, 0, 1, RAIL_DIM); }
+    if (pass === 1 && open > 0) { c.globalAlpha = open; railRun(c, poly, cx, cy, C, 0, 1, RAIL_OPEN); }
     c.globalAlpha = 1;
   }
   /* 노란 입체 화살표: 가운데 (x,y), 방향 (tx,ty), 길이 len px. 검정 테두리, 오른쪽 아래 그림자, 왼쪽 위 밝은 면 */
@@ -824,57 +818,32 @@
     c.beginPath(); c.arc(x, y, R * 0.88, 0, TAU); c.lineWidth = Math.max(1.5, R * 0.18); c.strokeStyle = '#fff'; c.stroke();
     circle(c, x - R * 0.28, y - R * 0.3, R * 0.3, 'rgba(255,255,255,0.45)');
   }
-  function drawGear(c, x, y, r, angle) {            // 자동 분기 표시. 바뀔 때 반 바퀴 돈다
-    var i;
-    circle(c, x, y, r * 1.3, 'rgba(255,255,255,0.8)');
-    c.save(); c.translate(x, y); c.rotate(angle); c.fillStyle = '#8a6a2f';
-    for (i = 0; i < 8; i++) { c.fillRect(-r * 0.16, -r * 1.05, r * 0.32, r * 0.5); c.rotate(Math.PI / 4); }
-    c.restore();
-    circle(c, x, y, r * 0.8, '#d9a94a'); circle(c, x - r * 0.15, y - r * 0.15, r * 0.35, 'rgba(255,255,255,0.4)'); circle(c, x, y, r * 0.28, '#6e5420');
-  }
   function swRecord(it, state, tMs) {               // 칸별 상태 기록. 처음 보는 칸은 애니메이션 없이 시작
     var key = it.y * 100000 + it.x, rec = swRec[key];
-    if (!rec) { rec = swRec[key] = { s: state, t0: -1e9 }; }
-    else if (rec.s !== state) { rec.s = state; rec.t0 = tMs; }
+    if (!rec) { rec = swRec[key] = { s: state, from: state, t0: -1e9 }; }
+    else if (rec.s !== state) { rec.from = rec.s; rec.s = state; rec.t0 = tMs; }
     return rec;
   }
-  /* 화살표 위치와 방향을 옛 길에서 새 길로 섞는다(전환 중). 결과는 swArrow에 */
-  var swArrow = { x: 0, y: 0, tx: 1, ty: 0 };
-  function arrowOn(polyOld, polyNew, ease, f, cx, cy, C) {
-    var ox, oy, otx, oty;
-    ptOn(polyNew, f, 0, cx, cy, C);
-    if (ease >= 1 || !polyOld) { swArrow.x = swPt.x; swArrow.y = swPt.y; swArrow.tx = swPt.tx; swArrow.ty = swPt.ty; return; }
-    ox = swPt.x; oy = swPt.y; otx = swPt.tx; oty = swPt.ty;
-    ptOn(polyOld, f, 0, cx, cy, C);
-    swArrow.x = swPt.x + (ox - swPt.x) * ease; swArrow.y = swPt.y + (oy - swPt.y) * ease;
-    swArrow.tx = swPt.tx + (otx - swPt.tx) * ease; swArrow.ty = swPt.ty + (oty - swPt.ty) * ease;
-  }
-  function drawY(c, def, it, rec, ease, pop, blink, cx, cy, C) {
-    var stem = (def.stem + it.r) % 4, s, pl = [null, null], R = Math.max(SW_KNOB_R * C, SW_KNOB_MIN), len = Math.max(SW_ARROW_LEN * C, SW_ARROW_MIN), n;
-    for (s = 0; s < 2; s++) {
-      linkEnds(def.states[s][0], it.r, stem); pl[s] = polyOf(lkA, lkB);
-      drawSwLink(c, pl[s], cx, cy, C, rec.s === s ? ease : 1 - ease, true);
-    }
-    ptOn(pl[rec.s], KNOB_FRAC, 0, cx, cy, C); drawKnob(c, swPt.x, swPt.y, R * pop);
-    arrowOn(pl[1 - rec.s], pl[rec.s], ease, ARROW_FRAC, cx, cy, C);
-    n = Math.sqrt(swArrow.tx * swArrow.tx + swArrow.ty * swArrow.ty) || 1;
-    drawArrow(c, swArrow.x, swArrow.y, swArrow.tx / n, swArrow.ty / n, len * pop, blink ? 0.35 : 1);
-  }
+  // 상태 s의 길이 지금 얼마나 열렸나(0~1). 바뀌는 중에는 새 상태는 열리고 옛 상태는 닫힌다
+  function openOf(rec, s, ease) { return rec.s === s ? ease : (rec.from === s ? 1 - ease : 0); }
+  /* + 분기: 3상태의 길 6개를 모두 그리되 지금 열린 길만 밝게. 열린 길 위에 노란 화살표, 가운데에 손잡이 */
   function drawCross(c, def, it, rec, ease, pop, blink, cx, cy, C) {
-    var s, j, links, pl, len = Math.max(ARROW_CROSS * C, ARROW_CROSS_MIN), n;
-    for (s = 0; s < 2; s++) {
-      links = def.states[s];
-      for (j = 0; j < links.length; j++) {
-        linkEnds(links[j], 0, -1); pl = polyOf(lkA, lkB);
-        drawSwLink(c, pl, cx, cy, C, rec.s === s ? ease : 1 - ease, false);
+    var s, j, links, pass, pl, f, len = Math.max(ARROW_CROSS * C, ARROW_CROSS_MIN), n, straight;
+    for (pass = 0; pass < 2; pass++) {
+      for (s = 0; s < def.states.length; s++) {
+        links = def.states[s];
+        for (j = 0; j < links.length; j++) { linkEnds(links[j]); drawSwLink(c, polyOf(lkA, lkB), cx, cy, C, openOf(rec, s, ease), pass); }
       }
     }
     drawKnob(c, cx, cy, Math.max(SW_KNOB_R * C, SW_KNOB_MIN) * pop);
-    if (rec.s !== 1) { return; }      // 상태 0은 화살표 없이 지금 모습. 상태 1은 굽은 화살표 둘
-    for (j = 0; j < def.states[1].length; j++) {
-      linkEnds(def.states[1][j], 0, -1); pl = polyOf(lkA, lkB); ptOn(pl, 0.5, 0, cx, cy, C);
+    links = def.states[rec.s];
+    for (j = 0; j < links.length; j++) {
+      linkEnds(links[j]); pl = polyOf(lkA, lkB);
+      straight = (lkA + 2) % 4 === lkB;
+      f = straight ? ARROW_STRAIGHT_FRAC : ARROW_CURVE_FRAC;
+      ptOn(pl, f, 0, cx, cy, C);
       n = Math.sqrt(swPt.tx * swPt.tx + swPt.ty * swPt.ty) || 1;
-      drawArrow(c, swPt.x, swPt.y, swPt.tx / n, swPt.ty / n, len * pop, blink ? 0.35 : 1);
+      drawArrow(c, swPt.x, swPt.y, swPt.tx / n, swPt.ty / n, len * pop * (straight ? 0.8 : 1), blink ? 0.35 : 1);
     }
   }
   /* 화면 안의 분기를 모두 그린다. 반환: 전환 중이거나 예약 대기 중이면 true(다음 프레임이 필요) */
@@ -892,10 +861,8 @@
       blink = info.pending && Math.floor(tMs / SW_BLINK_MS) % 2 === 1;
       if (p < 1 || info.pending) { need = true; }
       c.save();
-      if (def.stem === undefined) { drawCross(c, def, it, rec, ease, pop, blink, cx, cy, z); }
-      else { drawY(c, def, it, rec, ease, pop, blink, cx, cy, z); }
+      drawCross(c, def, it, rec, ease, pop, blink, cx, cy, z);
       c.restore();
-      if (info.auto) { drawGear(c, cx - SW_AUTO_POS * z, cy - SW_AUTO_POS * z, SW_AUTO_R * z, rec.s * Math.PI - (1 - ease) * Math.PI); }
     }
     return need;
   }
@@ -912,6 +879,26 @@
       }
       car = trains[t].cars[0];
       if (car) { s = view.toScreen(car.x, car.y); drawExhaust(c, trains[t].kind, s.x, s.y, car.angle, z, tMs); }
+    }
+  }
+  /* ---------- 음악 선로: 곧은 레일 위의 음표 판. 칸 (x+y)%7 순서대로 색이 다르다 ---------- */
+  var NOTE_COLORS = ['#e53935', '#fb8c00', '#fdd835', '#43a047', '#039be5', '#5e35b1', '#d81b60'];
+  function drawNoteMark(c, cx, cy, C, n) {
+    var col = NOTE_COLORS[n % NOTE_COLORS.length], r = C * 0.085;
+    c.save(); c.translate(cx, cy);
+    ell(c, 0, 0, C * 0.2, C * 0.2, 'rgba(255,255,255,0.92)');
+    c.strokeStyle = col; c.lineWidth = Math.max(1.5, C * 0.036); c.lineCap = 'round'; c.lineJoin = 'round';
+    c.beginPath(); c.moveTo(r * 0.9, r * 1.3 - r * 0.2); c.lineTo(r * 0.9, -r * 2.6); c.lineTo(r * 2.4, -r * 1.7); c.stroke();
+    ell(c, 0, r * 1.3, r * 1.25, r * 0.95, col);
+    c.restore();
+  }
+  function drawNotes(c, src, view, z) {
+    var i, it, s;
+    for (i = 0; i < src.items.length; i++) {
+      it = src.items[i]; if (it.t !== 'mu') { continue; }
+      s = view.toScreen(it.x + 0.5, it.y + 0.5);
+      if (s.x < -z || s.y < -z || s.x > viewW + z || s.y > viewH + z) { continue; }
+      drawNoteMark(c, s.x, s.y, z, (it.x + it.y) % 7);
     }
   }
   function drawTunnels(c, src, view, z) {
@@ -1038,6 +1025,7 @@
     ctx.drawImage(cache, p.x - ci.cssW / 2 * ratio, p.y - ci.cssH / 2 * ratio, ci.cssW * ratio, ci.cssH * ratio);
     drawMovers(ctx, src, view, cam[2]);
     anim = drawSwitches(ctx, scene.game, src, view, cam[2], tMs);
+    drawNotes(ctx, src, view, cam[2]);
     drawTrains(ctx, scene, view, cam[2], tMs);
     drawRiders(ctx, scene, view, cam[2], tMs);
     drawTunnels(ctx, src, view, cam[2]);

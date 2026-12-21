@@ -8,6 +8,7 @@
      showGoals(mission, done, parent, onHint)   위 가운데 목표 그림 놓기. done [bool] 이룬 목표. 이미 있으면 다시 만든다. onHint를 주면 목표 줄 오른쪽에 전구(힌트) 버튼을 붙인다
      setGoals(done)       체크 갱신(새로 이룬 목표는 통통 튄다). 모두 이루면 true 반환
      hideGoals()
+     fingerSvg()          분기 톡 안내용 손가락 그림 SVG 문자열(play.js가 판 위 표시에 씀)
      showClear(opt)       opt {mission, stars 1~3, onSave(id, stars), onNext(), onRetry(), onList(), parent}
                           폭죽 2.5초 뒤 버튼 3개(초록 체크=다음, 다시, 목록). onSave는 즉시 한 번 부른다(별은 올라가기만 하도록 호출 쪽이 큰 값을 남긴다)
    상태: 열린 목록, 목표 줄, 클리어 창, 타이머 */
@@ -26,6 +27,16 @@
 
   var AGES = [6, 8];            // 목록 탭(나이). 8살 미션 번호는 101부터라 별 저장이 겹치지 않는다
   var AGE8_NUM_OFFSET = 100;    // 카드에 보이는 번호 = 미션 번호 - 이 값(8살만)
+  // 8살 카드 특징 아이콘 표: 미션 번호 -> 아이콘 이름 1~2개(rider 손님, cargo 짐, tunnel, fork + 분기(3상태), cross 교차, loop 고리)
+  var FEATURE_ICONS = {
+    101: ['rider', 'cargo'], 102: ['rider'], 103: ['rider', 'cargo'], 104: ['fork', 'rider'], 105: ['fork', 'cargo'], 106: ['cross', 'rider'],
+    107: ['tunnel', 'rider'], 108: ['rider', 'cargo'], 109: ['loop', 'cargo'], 110: ['fork', 'rider'], 111: ['fork', 'cargo'], 112: ['loop', 'fork']
+  };
+  var FEATURE_SVG = {
+    rider: function () { return RIDER_ICON.p0; }, cargo: function () { return RIDER_ICON.c4; },
+    tunnel: function () { return OTHER_ICON.tunnel; }, fork: function () { return OTHER_ICON.fork; },
+    cross: function () { return OTHER_ICON.cross; }, loop: function () { return OTHER_ICON.loop; }
+  };
   var listEl = null, goalsEl = null, clearEl = null, timer = 0, goalMark = [];
 
   // ---- 그림(SVG 문자열). 새 그림은 표에 한 줄 ----
@@ -55,6 +66,9 @@
     list: '<rect x="6" y="6" width="15" height="15" rx="3" fill="#fff"/><rect x="27" y="6" width="15" height="15" rx="3" fill="#fff"/>' +
       '<rect x="6" y="27" width="15" height="15" rx="3" fill="#fff"/><rect x="27" y="27" width="15" height="15" rx="3" fill="#fff"/>',
     bulb: '<path d="M24 4 A14 14 0 0 0 17 30 V35 H31 V30 A14 14 0 0 0 24 4Z" fill="#ffee58" stroke="#f9a825" stroke-width="2.5"/><rect x="17" y="37" width="14" height="4" rx="2" fill="#8d6e63"/><rect x="20" y="42" width="8" height="3" rx="1.5" fill="#6d4c41"/>',
+    fork: '<path d="M24 5 V43 M5 24 H43" fill="none" stroke="#6d4c41" stroke-width="7" stroke-linecap="round"/><circle cx="24" cy="24" r="8" fill="#4a7fe8" stroke="#fff" stroke-width="3"/>',
+    cross: '<path d="M6 6 L42 42 M42 6 L6 42" fill="none" stroke="#6d4c41" stroke-width="8" stroke-linecap="round"/>',
+    finger: '<circle cx="24" cy="14" r="11" fill="rgba(255,152,0,.45)" stroke="#ff9800" stroke-width="3"/><rect x="19" y="12" width="10" height="26" rx="5" fill="#ffcc80" stroke="#8d6e63" stroke-width="2"/><ellipse cx="24" cy="38" rx="13" ry="8" fill="#ffcc80" stroke="#8d6e63" stroke-width="2"/>',
     home: '<path d="M6 24 L24 8 L42 24 V42 H6Z" fill="#fff"/><rect x="19" y="28" width="10" height="14" fill="#8d6e63"/>'
   };
   function svg(inner, cls) {
@@ -105,16 +119,22 @@
     for (i = 0; i < all.length; i++) { if (!progress[all[i].id]) { return all[i].id; } }
     return 0;
   }
+  function featuresHtml(id) {
+    var names = FEATURE_ICONS[id] || [];
+    if (!names.length) { return ''; }
+    return '<div class="ms-feat">' + names.map(function (n) { return svg(FEATURE_SVG[n](), 'ms-fico'); }).join('') + '</div>';
+  }
   function cardHtml(m, stars) {
     var s = '', i, g = m.goals[0];
     for (i = 1; i <= 3; i++) { s += starSvg(i <= stars); }
-    return '<div class="ms-num">' + (m.id > AGE8_NUM_OFFSET ? m.id - AGE8_NUM_OFFSET : m.id) + '</div><div class="ms-pic">' + goalHtml(g) + '</div><div class="ms-stars">' + s + '</div>';
+    return '<div class="ms-num">' + (m.id > AGE8_NUM_OFFSET ? m.id - AGE8_NUM_OFFSET : m.id) + '</div><div class="ms-pic">' + goalHtml(g) + '</div>' + featuresHtml(m.id) + '<div class="ms-stars">' + s + '</div>';
   }
   function fillGrid(grid, opt, age) {
     var progress = opt.progress || {}, recommend = nextRecommended(progress, age);
     grid.innerHTML = '';
+    grid.parentNode.className = 'ms ms-list' + (age === 8 ? ' ms-list8' : '');
     TrainMissions.list(age).forEach(function (m) {
-      var card = make('ms-card' + (m.id === recommend ? ' ms-next' : ''), cardHtml(m, progress[m.id] || 0), grid);
+      var card = make('ms-card' + (age === 8 ? ' ms-card8' : '') + (m.id === recommend ? ' ms-next' : ''), cardHtml(m, progress[m.id] || 0), grid);
       onTap(card, function () { if (opt.onChoose) { opt.onChoose(m.id); } });
     });
   }
@@ -200,6 +220,7 @@
 
   return {
     open: open, close: close, isOpen: function () { return !!listEl; },
+    fingerSvg: function () { return svg(OTHER_ICON.finger, 'ms-finger'); },
     showGoals: showGoals, setGoals: setGoals, hideGoals: hideGoals, showClear: showClear
   };
 });

@@ -4,7 +4,7 @@
 
    미션 자료 형식 (MISSIONS 표의 한 줄, 아래 get/list는 깊은 복사를 돌려준다)
      id, name(개발용), w, h
-     fixed   처음부터 놓인 고정 선로 [x,y,종류,r, ...] (종류 0 직 1 곡 2 역 3 굴 4 교 5 yl 6 yr 7 yt(Y분기, 문자 'yl1'처럼 씀), 회전 수 r). 지우기와 바꾸기 안 됨
+     fixed   처음부터 놓인 고정 선로 [x,y,종류,r, ...] (종류 0 직 1 곡 2 역 3 굴 4 교(+분기, 3상태), 회전 수 r). 지우기와 바꾸기 안 됨
      turn    톡 하면 시계 방향 90도 돌기만 하는 조각(같은 형식). 처음 r을 적고 맞는 r은 solution에 적는다
      blocked [[x,y],...] 놓을 수 없는 칸(연못). 없으면 []
      st      역 [{x, y, i 그림표(0 사과 1 곰 2 별), q: [{k 'p'|'c', l 그림 번호, to [x,y]}]}], tr 기차 {x, y, from 들어오는 변}
@@ -12,7 +12,7 @@
              (연필 모드는 비활성이라 draw는 "긋기 조각을 카드로 고르는 방식"이 켜졌다는 뜻. 개수 제한 없음)
      go      [[x,y],...] 이 칸들이 한 덩어리로 이어지면 기차가 저절로 출발(ready)
      goals   [{k:'visit', at:[x,y], i}, {k:'deliver', who:{k,l}, at, i}, {k:'pass', at}, {k:'loop'}]  i는 역 그림표(그림용)
-     sw      (8살) 처음 분기 상태 [[x,y,0|1],...].  solSw 정답 분기 상태.  plan 달리는 중 분기 톡 순서 [{after 목표 번호, delay 초, tap [x,y]}] (그 목표가 이루어지고 delay초 뒤 톡. 기차가 분기를 지나간 뒤에 눌러야 해서)
+     sw      (8살) 처음 분기(+) 상태 [[x,y,0|1|2],...](0 크로스, 1 좌상-우하, 2 좌하-우상).  solSw 정답 분기 상태.  plan 달리는 중 분기 톡 순서 [{after 목표 번호, delay 초, tap [x,y]}] (그 목표가 이루어지고 delay초 뒤 톡. 기차가 분기를 지나간 뒤에 눌러야 해서)
      solution 정답 [x,y,종류,r, ...]. alts 다른 정답 목록. newStation {x,y,i}: 아이가 세우는 역의 그림표(6번)
      hint    힌트 그림 종류(UI가 해석): 'drag' 'bend' 'ring' 'rider' 'pond' 'station' 'turn' 'tunnel' 'stops' 'cross' 'two'. par 별 3개 기준 동작 수
 
@@ -25,6 +25,7 @@
      ready(game, mission)      → go 칸이 모두 이어졌으면 true(그때 game.startTrain(tr.x, tr.y, tr.from))
      start(mission) → run      run.handle(events) → {done, goals:[bool]}(game 이벤트와 riders 이벤트를 함께 넣는다), run.goals, run.done
      hint(mission, game)       → {x, y, kind 종류 번호, r, turn} 아직 맞지 않은 정답의 첫 칸, 다 맞으면 null
+     hintSwitch(mission, game) → {x, y} 정답과 다른 첫 분기 칸(solSw, 없으면 plan 기준), 없으면 null
      cellRule(mission, x, y)   → 'fixed' | 'turn' | 'blocked' | null
      stars(mission, {actions 놓거나 돌린 횟수, hints 힌트 본 횟수}) → 1~3(완료했을 때)
      check(game, mission)      → 풀렸는지. 기차를 출발시켜 최대 180초 모의 주행(game은 새로 load한 것, 안에서 바뀜)
@@ -39,10 +40,11 @@
   // ---- 기준값 ----
   var SIM_LIMIT_S = 180;       // 정답 검사 모의 시간(SPEC 10-2)
   var SIM_STEP_S = 0.05;
+  var SWITCH_STATES = 3;       // + 분기 상태 수(logic.js와 같다)
   var STAR2_SLACK = 3;         // 별 3개: 동작 수가 par + 이만큼 안
-  var KIND_NO = { s: 0, c: 1, S: 2, T: 3, X: 4, yl: 5, yr: 6, yt: 7 };
-  var KIND_TYPE = ['straight', 'curve', 'station', 'tunnel', 'cross', 'yl', 'yr', 'yt'];
-  var PERIOD = { 0: 2, 1: 4, 2: 2, 3: 2, 4: 1, 5: 4, 6: 4, 7: 4 };
+  var KIND_NO = { s: 0, c: 1, S: 2, T: 3, X: 4 };
+  var KIND_TYPE = ['straight', 'curve', 'station', 'tunnel', 'cross'];
+  var PERIOD = { 0: 2, 1: 4, 2: 2, 3: 2, 4: 1 };
   var AGE8_FIRST_ID = 101;     // 8살 미션 번호는 101부터(별 저장 meta.mis에서 6살과 겹치지 않게)   // 종류별로 같은 모양이 되풀이되는 회전 수(직선 r 0과 2는 같다)
 
   // 'x,y,s0 x,y,c2 ...' → [x,y,종류,r,...]. 왜: 손으로 숫자 4개씩 쓰면 틀리기 쉽다
@@ -52,7 +54,7 @@
       var a;
       if (!tok) { return; }
       a = tok.split(',');
-      kind = a[2].charAt(0) === 'y' ? a[2].slice(0, 2) : a[2].charAt(0);
+      kind = a[2].charAt(0);
       out.push(+a[0], +a[1], KIND_NO[kind], +a[2].slice(kind.length));
     });
     return out;
@@ -125,7 +127,7 @@
       goals: [{ k: 'deliver', who: { k: 'p', l: 0 }, at: [8, 1], i: 1 }, { k: 'deliver', who: { k: 'p', l: 2 }, at: [1, 5], i: 0 },
         { k: 'loop' }],
       solution: P('2,3,s0 3,3,s0 4,3,X0 5,3,s0 6,3,s0 7,3,s0 4,0,c1 4,1,s1 4,2,s1 4,4,s1 4,5,c3 3,5,s0'), alts: [], hint: 'ring' },
-    // ---- 8살 12개(id 101~112). 분기(Y)는 고정 칸이지만 톡하면 전환된다 ----
+    // ---- 8살 12개(id 101~112). 분기(+, 3상태)는 고정 칸이지만 톡하면 크로스→좌상-우하→좌하-우상 순서로 전환된다 ----
     { id: 101, name: '두 손님', w: 8, h: 4, fixed: P('0,0,s0 1,0,S0 2,0,s0 5,1,S1 7,2,S0'),
       turn: P(''), blocked: [],
       st: [{ x: 1, y: 0, i: 0, q: [{k: 'p', l: 0, to: [5, 1]}, {k: 'c', l: 4, to: [7, 2]}] }, { x: 5, y: 1, i: 1, q: [] }, { x: 7, y: 2, i: 2, q: [] }], tr: { x: 0, y: 0, from: 3 },
@@ -144,7 +146,7 @@
       tools: TOOLS_LINE, go: [[1, 0], [4, 0], [5, 2]],
       goals: [{k: 'deliver', who: {k: 'p', l: 0}, at: [4, 0], i: 1}, {k: 'deliver', who: {k: 'p', l: 2}, at: [5, 2], i: 2}, {k: 'deliver', who: {k: 'c', l: 4}, at: [5, 2], i: 2}],
       solution: P('2,0,s0 3,0,s0 6,0,s0 7,0,c2 7,1,s1 7,2,c3 6,2,s0'), alts: [], hint: 'stops' },
-    { id: 104, name: '갈림길', w: 8, h: 5, fixed: P('0,2,s0 1,2,S0 3,2,yl1 4,2,s0 5,2,s0 6,2,s0 7,2,S0 3,1,s1 3,0,c1 4,0,s0 5,0,s0 6,0,s0 7,0,S0'),
+    { id: 104, name: '갈림길', w: 8, h: 5, fixed: P('0,2,s0 1,2,S0 3,2,X0 4,2,s0 5,2,s0 6,2,s0 7,2,S0 3,1,s1 3,0,c1 4,0,s0 5,0,s0 6,0,s0 7,0,S0'),
       turn: P(''), blocked: [],
       st: [{ x: 1, y: 2, i: 0, q: [{k: 'p', l: 0, to: [7, 0]}] }, { x: 7, y: 2, i: 1, q: [] }, { x: 7, y: 0, i: 2, q: [] }], tr: { x: 0, y: 2, from: 3 },
       tools: TOOLS_LINE, go: [[1, 2], [7, 2], [7, 0]],
@@ -152,14 +154,14 @@
       sw: [[3, 2, 0]],
       solSw: [[3, 2, 1]],
       solution: P('2,2,s0'), alts: [], hint: 'switch' },
-    { id: 105, name: '두 집 배달', w: 9, h: 5, fixed: P('0,2,s0 1,2,S0 4,2,yl1 5,2,s0 6,2,s0 7,2,s0 8,2,S0 4,1,s1 4,0,c1 5,0,s0 7,0,s0 8,0,S0'),
+    { id: 105, name: '두 집 배달', w: 9, h: 5, fixed: P('0,2,s0 1,2,S0 4,2,X0 5,2,s0 6,2,s0 7,2,s0 8,2,S0 4,3,s1 4,4,c0 5,4,s0 7,4,s0 8,4,S0'),
       turn: P(''), blocked: [],
-      st: [{ x: 1, y: 2, i: 0, q: [{k: 'p', l: 0, to: [8, 2]}, {k: 'c', l: 4, to: [8, 0]}] }, { x: 8, y: 2, i: 1, q: [] }, { x: 8, y: 0, i: 2, q: [] }], tr: { x: 0, y: 2, from: 3 },
-      tools: TOOLS_LINE, go: [[1, 2], [8, 2], [8, 0]],
-      goals: [{k: 'deliver', who: {k: 'p', l: 0}, at: [8, 2], i: 1}, {k: 'deliver', who: {k: 'c', l: 4}, at: [8, 0], i: 2}],
+      st: [{ x: 1, y: 2, i: 0, q: [{k: 'p', l: 0, to: [8, 2]}, {k: 'c', l: 4, to: [8, 4]}] }, { x: 8, y: 2, i: 1, q: [] }, { x: 8, y: 4, i: 2, q: [] }], tr: { x: 0, y: 2, from: 3 },
+      tools: TOOLS_LINE, go: [[1, 2], [8, 2], [8, 4]],
+      goals: [{k: 'deliver', who: {k: 'p', l: 0}, at: [8, 2], i: 1}, {k: 'deliver', who: {k: 'c', l: 4}, at: [8, 4], i: 2}],
       sw: [[4, 2, 0]],
-      plan: [{after: 0, delay: 5, tap: [4, 2]}],
-      solution: P('2,2,s0 3,2,s0 6,0,s0'), alts: [], hint: 'switch' },
+      plan: [{after: 0, delay: 5, tap: [4, 2]}, {after: 0, delay: 5.6, tap: [4, 2]}],
+      solution: P('2,2,s0 3,2,s0 6,4,s0'), alts: [], hint: 'switch' },
     { id: 106, name: '건널목 배달', w: 10, h: 6, fixed: P('0,3,s0 1,3,S0 2,3,s0 3,3,s0 5,3,s0 6,3,s0 7,3,c3 7,2,S1 7,1,s1 7,0,c2 6,0,s0 5,0,s0 4,2,s1 4,5,S1'),
       turn: P(''), blocked: [],
       st: [{ x: 1, y: 3, i: 0, q: [{k: 'p', l: 0, to: [7, 2]}, {k: 'p', l: 2, to: [4, 5]}] }, { x: 7, y: 2, i: 1, q: [] }, { x: 4, y: 5, i: 2, q: [] }], tr: { x: 0, y: 3, from: 3 },
@@ -184,29 +186,29 @@
       tools: TOOLS_LINE, go: [[2, 1], [8, 3], [4, 4]],
       goals: [{k: 'deliver', who: {k: 'p', l: 0}, at: [8, 3], i: 1}, {k: 'deliver', who: {k: 'c', l: 4}, at: [4, 4], i: 2}, {k: 'loop'}],
       solution: P('6,1,s0 8,1,c2 8,2,s1 8,4,c3 5,4,s0'), alts: [], hint: 'ring' },
-    { id: 110, name: '두 번 고르기', w: 10, h: 6, fixed: P('0,2,s0 1,2,S0 3,2,yl1 3,1,s1 3,0,c1 4,0,s0 5,0,s0 6,0,s0 7,0,S0 4,2,s0 6,2,yr1 7,2,s0 8,2,S0 9,2,s0 6,3,s1 6,4,c0 8,4,S0 9,4,s0'),
+    { id: 110, name: '두 번 고르기', w: 10, h: 6, fixed: P('0,2,s0 1,2,S0 3,2,X0 3,1,s1 3,0,c1 4,0,s0 5,0,s0 6,0,s0 7,0,S0 4,2,s0 6,2,X0 7,2,s0 8,2,S0 9,2,s0 6,3,s1 6,4,c0 8,4,S0 9,4,s0'),
       turn: P(''), blocked: [],
       st: [{ x: 1, y: 2, i: 0, q: [{k: 'p', l: 0, to: [8, 4]}] }, { x: 7, y: 0, i: 1, q: [] }, { x: 8, y: 2, i: 1, q: [] }, { x: 8, y: 4, i: 2, q: [] }], tr: { x: 0, y: 2, from: 3 },
       tools: TOOLS_LINE, go: [[1, 2], [7, 0], [8, 2], [8, 4]],
       goals: [{k: 'deliver', who: {k: 'p', l: 0}, at: [8, 4], i: 2}],
-      sw: [[3, 2, 1], [6, 2, 0]],
-      solSw: [[3, 2, 0], [6, 2, 1]],
+      sw: [[3, 2, 2], [6, 2, 0]],
+      solSw: [[3, 2, 0], [6, 2, 2]],
       solution: P('2,2,s0 5,2,s0 7,4,s0'), alts: [], hint: 'switch' },
-    { id: 111, name: '차례대로 내리기', w: 10, h: 6, fixed: P('0,2,s0 1,2,S0 3,2,yl1 3,1,s1 3,0,c1 6,0,S0 7,0,s0 5,2,s0 6,2,yr1 8,2,S0 9,2,s0 6,3,s1 6,4,c0 8,4,S0 9,4,s0'),
+    { id: 111, name: '차례대로 내리기', w: 10, h: 6, fixed: P('0,2,s0 1,2,S0 3,2,X0 3,1,s1 3,0,c1 6,0,S0 7,0,s0 5,2,s0 6,2,X0 8,2,S0 9,2,s0 6,3,s1 6,4,c0 8,4,S0 9,4,s0'),
       turn: P(''), blocked: [],
       st: [{ x: 1, y: 2, i: 0, q: [{k: 'p', l: 0, to: [8, 2]}, {k: 'p', l: 2, to: [8, 4]}, {k: 'c', l: 4, to: [6, 0]}] }, { x: 8, y: 2, i: 1, q: [] }, { x: 8, y: 4, i: 2, q: [] }, { x: 6, y: 0, i: 1, q: [] }], tr: { x: 0, y: 2, from: 3 },
       tools: TOOLS_LINE, go: [[1, 2], [8, 2], [8, 4], [6, 0]],
       goals: [{k: 'deliver', who: {k: 'p', l: 0}, at: [8, 2], i: 1}, {k: 'deliver', who: {k: 'p', l: 2}, at: [8, 4], i: 2}, {k: 'deliver', who: {k: 'c', l: 4}, at: [6, 0], i: 1}],
-      sw: [[3, 2, 0], [6, 2, 0]],
-      plan: [{after: 0, delay: 6, tap: [6, 2]}, {after: 1, delay: 8, tap: [3, 2]}],
+      sw: [[3, 2, 0], [6, 2, 2]],
+      plan: [{after: 1, delay: 8.8, tap: [6, 2]}, {after: 0, delay: 8.6, tap: [3, 2]}],
       solution: P('2,2,s0 4,0,s0 5,0,s0 4,2,s0 7,2,s0 7,4,s0'), alts: [], hint: 'switch' },
-    { id: 112, name: '큰 철도', w: 10, h: 6, fixed: P('1,1,c1 2,1,s0 3,1,S0 4,1,s0 5,1,yr1 7,1,s0 8,3,S1 7,4,s0 6,4,s0 4,4,s0 3,4,S0 2,4,s0 1,3,s1 1,2,s1 5,3,S1'),
+    { id: 112, name: '큰 철도', w: 10, h: 6, fixed: P('1,1,c1 2,1,s0 3,1,S0 4,1,s0 5,1,X0 7,1,s0 8,3,S1 7,4,s0 6,4,s0 4,4,s0 3,4,S0 2,4,s0 1,3,s1 1,2,s1 5,3,S1'),
       turn: P('1,4,c2'), blocked: [[6, 2], [7, 2], [6, 3], [7, 3]],
       st: [{ x: 3, y: 1, i: 0, q: [{k: 'p', l: 0, to: [8, 3]}, {k: 'c', l: 4, to: [5, 3]}] }, { x: 8, y: 3, i: 1, q: [{k: 'p', l: 2, to: [3, 4]}] }, { x: 3, y: 4, i: 0, q: [] }, { x: 5, y: 3, i: 2, q: [] }], tr: { x: 2, y: 1, from: 3 },
       tools: TOOLS_ALL, go: [[2, 1], [8, 3], [3, 4], [5, 3]],
       goals: [{k: 'deliver', who: {k: 'p', l: 0}, at: [8, 3], i: 1}, {k: 'deliver', who: {k: 'p', l: 2}, at: [3, 4], i: 0}, {k: 'loop'}, {k: 'deliver', who: {k: 'c', l: 4}, at: [5, 3], i: 2}],
       sw: [[5, 1, 0]],
-      plan: [{after: 2, tap: [5, 1]}],
+      plan: [{after: 2, tap: [5, 1]}, {after: 2, delay: 0.6, tap: [5, 1]}],
       solution: P('6,1,s0 8,1,c2 8,2,s1 8,4,c3 5,4,s0 1,4,c0 5,2,s1'), alts: [], hint: 'ring' }
   ];
 
@@ -298,6 +300,28 @@
       if (!best || miss.length < best.length) { best = miss; }
     });
     return best && best.length ? best[0] : null;
+  };
+  // 분기 힌트: 정답 분기 상태(solSw, 없으면 처음 상태에서 plan의 톡 수만큼 돈 상태)와 다른 첫 분기. 없으면 null
+  function swState(now, x, y) {
+    var j;
+    for (j = 0; j < now.length; j++) { if (now[j][0] === x && now[j][1] === y) { return now[j][2]; } }
+    return -1;
+  }
+  function targetSwitches(m) {
+    var out = [];
+    if (m.solSw) { return m.solSw; }
+    (m.sw || []).forEach(function (e) {
+      var taps = (m.plan || []).filter(function (step) { return step.tap[0] === e[0] && step.tap[1] === e[1]; }).length;
+      if (taps) { out.push([e[0], e[1], (e[2] + taps) % SWITCH_STATES]); }
+    });
+    return out;
+  }
+  api.hintSwitch = function (m, game) {
+    var now = game.dump().sw || [], list = targetSwitches(m), i;
+    for (i = 0; i < list.length; i++) {
+      if (swState(now, list[i][0], list[i][1]) !== list[i][2]) { return { x: list[i][0], y: list[i][1] }; }
+    }
+    return null;
   };
   function inFlat(list, x, y) {
     var k;

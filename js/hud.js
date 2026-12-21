@@ -39,7 +39,7 @@ var TrainHud = (function () {
   var BUDGET_CELL = { big: { w: 112, h: 64, gap: 8, y: 96 }, small: { w: 88, h: 56, gap: 4, yGap: 8 } };
   var PICK_SHIFT_PX = 10, PICK_SCALE = 1.1;   // 펼친 묶음 버튼: 위쪽 줄이면 아래로, 아래쪽 줄이면 위로 이만큼 움직이고 이만큼 커진다
   var Z_CLOSED = 2, Z_OPEN = 30;              // 펼친 카드는 다른 모든 버튼과 개수 칸 위에
-  var DEFAULT_PIECES = ['straight', 'curve', 'cross', 'station', 'tunnel', 'yl', 'yr', 'yt'];
+  var DEFAULT_PIECES = ['straight', 'curve', 'cross', 'station', 'tunnel', 'mu'];
   var MISSION_HIDDEN = { gallery: 1, 'new': 1, clear: 1 };   // 미션 중 숨기는 작품 구획 버튼(작품 보관함과 분리)
   var DEFAULT_TRAINS = ['steam', 'diesel', 'fast'];
 
@@ -82,15 +82,11 @@ var TrainHud = (function () {
     cross: tile(trk(ST) + trk('M24 3V45')),
     station: tile(trk(ST) + '<rect x="12" y="6" width="24" height="11" fill="#ffe0a3" stroke="#8d6e4a" stroke-width="1.5"/><path d="M9 7l15-5 15 5z" fill="#e53935"/>'),
     tunnel: tile(trk(ST) + '<path d="M8 33V20a16 14 0 0132 0v13z" fill="#78909c" stroke="#455a64" stroke-width="2"/><path d="M16 33V22a8 8 0 0116 0v11z" fill="#263238"/>'),
-    y: tile(trk(ST) + trk('M18 24Q34 24 45 6')),
-    yl: tile(trk('M24 45V3') + trk('M24 45Q24 24 3 24')),
-    yr: tile(trk('M24 45V3') + trk('M24 45Q24 24 45 24')),
-    yt: tile(trk('M24 45Q24 24 3 24') + trk('M24 45Q24 24 45 24')),
     objs: '<rect x="2" y="23" width="25" height="20" rx="2" fill="#ffe0a3" stroke="#8d6e4a" stroke-width="2"/><path d="M0 25L14.5 6 29 25z" fill="#d32f2f" stroke="#8e1b1b" stroke-width="2" stroke-linejoin="round"/><path d="M5 23L14 11 17 15z" fill="#ff8a80"/><rect x="11" y="31" width="7" height="12" fill="#8d6e4a"/><rect x="4" y="28" width="5" height="5" fill="#bbdefb"/><rect x="20" y="28" width="5" height="5" fill="#bbdefb"/><path d="M30 43V30a8.5 8.5 0 0117 0v13z" fill="#78909c" stroke="#37474f" stroke-width="2"/><path d="M34 43V31a4.5 4.5 0 019 0v12z" fill="#263238"/>',
     rails: trk('M2 36H24') + trk('M24 36A17 17 0 0 0 41 19'),
-    auto: tile(trk(ST) + '<circle cx="24" cy="14" r="8" fill="#ff9800" stroke="#e65100" stroke-width="2"/><path d="M19 14a5 5 0 019-2M29 14a5 5 0 01-9 2" fill="none" stroke="#fff" stroke-width="2.2"/>'),
     music: tile(trk(ST) + '<path d="M20 20V7l12-3v12" fill="none" stroke="#6a1b9a" stroke-width="3"/><ellipse cx="17" cy="21" rx="4.5" ry="3.5" fill="#8e24aa"/><ellipse cx="29" cy="17" rx="4.5" ry="3.5" fill="#8e24aa"/>')
   };
+  ICONS.mu = ICONS.music;
   function svg(key) { return '<svg viewBox="0 0 48 48">' + (ICONS[key] || ICONS.straight) + '</svg>'; }
 
   // ---- 버튼 표 (데이터): [명령 이름, 그림]. 새 버튼은 여기에 한 줄 추가 ----

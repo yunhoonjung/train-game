@@ -223,29 +223,32 @@ try {
   await openPlay(t3, BASE, 1280, 800);
   const empty = JSON.parse(await t3.eval(`(()=>{var c=TrainPlay.view.camera(),g=TrainPlay.game,x,y;for(y=Math.floor(c[1])-3;y<Math.floor(c[1])+3;y++)for(x=Math.floor(c[0])+2;x<Math.floor(c[0])+6;x++)if(!g.get(x,y)){var s=TrainPlay.view.toScreen(x+.5,y+.5);if(s.y>200&&s.y<600)return JSON.stringify({x:x,y:y})}return 'null'})()`));
   await tapHud(t3, 'railBundle'); await sleep(400);
-  await tapHud(t3, 'piece yr'); await sleep(300);
+  await tapHud(t3, 'piece cross'); await sleep(300);
   const ec = await cellPx(t3, empty.x, empty.y);
   await tap(t3, ec); await sleep(200);
-  rec('11 분기 조각(yr) 고르고 빈 칸 톡 = 놓임', await t3.eval(`(()=>{var p=TrainPlay.game.get(${empty.x},${empty.y});return !!p&&p.t==='yr'})()`), JSON.stringify(empty));
+  rec('11 분기 조각(cross) 고르고 빈 칸 톡 = 놓임', await t3.eval(`(()=>{var p=TrainPlay.game.get(${empty.x},${empty.y});return !!p&&p.t==='cross'})()`), JSON.stringify(empty));
   const sw0 = await t3.eval(`TrainPlay.game.switchAt(${empty.x},${empty.y}).state`);
   await tap(t3, ec); await sleep(200);
   const sw1 = await t3.eval(`TrainPlay.game.switchAt(${empty.x},${empty.y}).state`);
-  rec('11 같은 분기 카드로 톡 = 90도 회전(상태 유지)', await t3.eval(`TrainPlay.game.get(${empty.x},${empty.y}).r`) === 1 && sw0 === sw1, sw0 + '->' + sw1);
+  rec('11 같은 분기 카드로 톡 = 상태 전환(0→1, 모양은 그대로)', await t3.eval(`TrainPlay.game.get(${empty.x},${empty.y}).r`) === 0 && sw0 === 0 && sw1 === 1, sw0 + '->' + sw1);
   await tapHud(t3, 'railBundle'); await sleep(400); await tapHud(t3, 'piece straight'); await sleep(300);
   await tap(t3, ec); await sleep(200);
   const sw2 = await t3.eval(`TrainPlay.game.switchAt(${empty.x},${empty.y}).state`);
-  rec('11 다른 카드를 든 채 분기 톡 = 전환(돌리지 않음)', sw2 !== sw1 && await t3.eval(`TrainPlay.game.get(${empty.x},${empty.y}).r`) === 1, sw1 + '->' + sw2);
+  rec('11 다른 카드를 든 채 분기 톡 = 다음 상태(1→2)', sw2 === 2 && await t3.eval(`TrainPlay.game.get(${empty.x},${empty.y}).r`) === 0, sw1 + '->' + sw2);
+  await tap(t3, ec); await sleep(200);
+  rec('11 한 번 더 톡 = 처음 상태로(2→0)', await t3.eval(`TrainPlay.game.switchAt(${empty.x},${empty.y}).state`) === 0, '');
+  await tap(t3, ec); await sleep(200);
   const swSaved = await t3.eval(`JSON.stringify(TrainPlay.game.dump().sw)`);
   rec('11 dump에 분기 상태가 들어감', swSaved.includes(String(empty.x)), swSaved);
   await tapHud(t3, 'erase'); await sleep(200);
   await tap(t3, ec); await sleep(200);
   rec('11 지우개로 분기 지우기', await t3.eval(`!TrainPlay.game.get(${empty.x},${empty.y})`), '');
   rec('11 콘솔 오류 없음', t3.errors.length === 0, JSON.stringify(t3.errors));
-  // 회전한 분기 스크린샷(세로 400x780)
+  // 분기 3상태 스크린샷(세로 400x780): 상태 0, 1, 2를 나란히
   const t3b = await br.newTab();
   await openPlay(t3b, BASE, 400, 780);
-  await t3b.eval(`(()=>{var g=TrainPlay.game,c=TrainPlay.view.toCell(200,250),x=Math.floor(c.x)-1,y=Math.floor(c.y);g.place(x,y,'yl',0);g.rotate(x,y);g.place(x+2,y,'yr',0);g.rotate(x+2,y);g.rotate(x+2,y);g.place(x+1,y+2,'yt',0);g.rotate(x+1,y+2);g.rotate(x+1,y+2);g.rotate(x+1,y+2);TrainPlay.resume()})()`);
-  await sleep(600); await t3b.shot('switch-rotated-400x780.png'); await t3b.close();
+  await t3b.eval(`(()=>{var g=TrainPlay.game,c=TrainPlay.view.toCell(200,250),x=Math.floor(c.x)-1,y=Math.floor(c.y);[[x,y,0],[x+2,y,1],[x+1,y+2,2]].forEach(function(q){for(var k=-1;k<=1;k++){g.place(q[0]+k,q[1],'straight',0);g.place(q[0],q[1]+k,'straight',1)}g.place(q[0],q[1],'cross',0);for(var s=0;s<q[2];s++)g.toggleSwitch(q[0],q[1])});TrainPlay.resume()})()`);
+  await sleep(600); await t3b.shot('switch-3states-400x780.png'); await t3b.close();
   await t3.close();
 
   // 미션 1번: 목록 -> 시작 -> 정답 두 칸 -> 클리어 창

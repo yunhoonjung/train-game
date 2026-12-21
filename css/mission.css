@@ -25,7 +25,16 @@
 .ms-next { border-color: #43a047; -webkit-animation: ms-bounce 1.1s ease-in-out infinite; animation: ms-bounce 1.1s ease-in-out infinite; }
 @-webkit-keyframes ms-bounce { 0%, 100% { -webkit-transform: translateY(0); } 50% { -webkit-transform: translateY(-8px); } }
 @keyframes ms-bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
+/* 8살 카드: 보라 배경, 둥근 번호, 특징 아이콘 */
+.ms-list8 { background: #d9c8ee; }
+.ms-card8 { background: #f6eefc; border-color: #8e24aa; border-radius: 26px; }
+.ms-card8 .ms-num { background: #8e24aa; color: #fff; border-radius: 50%; width: 1.5em; height: 1.5em; line-height: 1.5em; text-align: center; font-size: 3.6vh; }
+.ms-card8.ms-next { border-color: #43a047; }
+.ms-feat { display: flex; justify-content: center; width: 100%; }
+.ms-fico { width: 22%; height: auto; margin: 0 3%; padding: 3px; background: #fff; border-radius: 50%; box-sizing: border-box; border: 2px solid #ce93d8; }
 @media (orientation: portrait) {
+  .ms-card8 .ms-num { font-size: 2.8vh; }
+  .ms-fico { width: 26%; }
   .ms-tab { font-size: 4.4vh; }
   .ms-card { width: 30%; margin: 1.5%; min-height: 15vh; }
   .ms-num { font-size: 3.4vh; }
@@ -73,6 +82,10 @@
 .pl-mark { position: fixed; z-index: 20; pointer-events: none; box-sizing: border-box; border-radius: 50%; margin: 0;
   -webkit-animation: pl-pulse .7s ease-in-out infinite alternate; animation: pl-pulse .7s ease-in-out infinite alternate; }
 .pl-hint { border: 6px solid #ffd600; background: rgba(255, 238, 88, .35); }
+.pl-tap { background: none; -webkit-animation: pl-tapfinger .6s ease-in-out infinite alternate; animation: pl-tapfinger .6s ease-in-out infinite alternate; }
+.ms-finger { width: 100%; height: 100%; }
+@-webkit-keyframes pl-tapfinger { from { -webkit-transform: translateY(0); } to { -webkit-transform: translateY(10px); } }
+@keyframes pl-tapfinger { from { transform: translateY(0); } to { transform: translateY(10px); } }
 .pl-wait { background: #ff9800; border: 3px solid #fff; }
 @-webkit-keyframes pl-pulse { from { opacity: .45; } to { opacity: 1; } }
 @keyframes pl-pulse { from { opacity: .45; } to { opacity: 1; } }
