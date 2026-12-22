@@ -60,7 +60,7 @@
   box-shadow: 0 4px 12px rgba(68, 52, 34, 0.10);
   box-sizing: border-box;
 }
-.ms-summary .ms-star { width: 20px; height: 20px; margin-right: 5px; }
+.ms-summary .ms-sum-chk { width: 20px; height: 20px; margin-right: 5px; flex: none; }
 .ms-sum-txt { font-size: 14px; font-weight: 900; color: #5d4c3b; white-space: nowrap; }
 .ms-free {
   background: -webkit-linear-gradient(145deg, #62e38c 0%, #28b463 100%);
@@ -126,19 +126,30 @@
 .ms-pic .ms-arrow { width: 16%; max-width: 26px; }
 .ms-st-wrap { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .ms-st-wrap .ms-st-img { width: 100%; height: 100%; object-fit: contain; display: block; }
-.ms-st-dot {
-  position: absolute; right: -2px; top: -2px; width: 11px; height: 11px; border-radius: 50%;
-  border: 1.5px solid #fff; box-shadow: 0 2px 4px rgba(44, 34, 22, 0.25); pointer-events: none;
+.ms-st-badge {
+  position: absolute; right: -4px; top: -4px; width: 20px; height: 20px; border-radius: 50%;
+  border: 1.5px solid #fff; box-shadow: 0 2px 5px rgba(44, 34, 22, 0.28);
+  pointer-events: none; overflow: hidden; box-sizing: border-box; background: #fff;
 }
-.ms-stars { display: flex; justify-content: center; align-items: center; width: 100%; }
-.ms-star {
-  position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none;
-  width: 5.2vh; height: 5.2vh; max-width: 25%; max-height: 5.2vh; margin: 0 1px;
+.ms-st-badge svg { width: 100%; height: 100%; display: block; }
+.ms-pic .ms-st-badge { width: 17px; height: 17px; right: -3px; top: -3px; }
+.ms-rail-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 3px 9px; border-radius: 999px; box-sizing: border-box;
+  background: rgba(255, 252, 245, 0.92);
+  border: 1.5px solid rgba(214, 198, 174, 0.78);
+  box-shadow: 0 2px 6px rgba(68, 52, 34, 0.08);
 }
-.ms-star-img { width: 100%; height: 100%; object-fit: contain; display: block; position: relative; z-index: 1; }
-.ms-star-off .ms-star-img { opacity: 0.22; }
-.ms-star-svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
-.ms-summary .ms-star { width: 20px; height: 20px; max-width: none; max-height: none; margin-right: 5px; }
+.ms-rail-done {
+  background: -webkit-linear-gradient(145deg, #eafaf1 0%, #c9f5dc 100%);
+  background: linear-gradient(145deg, #eafaf1 0%, #c9f5dc 100%);
+  border-color: #42b874;
+}
+.ms-rail-chk { width: 16px; height: 16px; margin-right: 4px; flex: none; display: inline-flex; }
+.ms-rail-chk-ico { width: 100%; height: 100%; display: block; }
+.ms-rail-ico { width: 18px; height: 18px; margin-right: 3px; object-fit: contain; display: block; flex: none; }
+.ms-rail-txt { font-size: 13px; font-weight: 900; color: #594633; line-height: 1; }
+.ms-rail-done .ms-rail-txt { color: #1b6e3c; }
 .ms-tab img.ms-tab-ico { width: 24px; height: 24px; margin-right: 6px; object-fit: contain; display: block; flex: none; }
 
 /* 다음 도전 역: 빛나는 에메랄드 글로우 */
@@ -198,7 +209,11 @@
   .ms-card8 .ms-num { font-size: 2.3vh; }
   .ms-pic .ms-ico { max-height: 4.5vh; }
   .ms-fico { width: 22%; max-height: 3.4vh; }
-  .ms-star { width: 3.4vh; height: 3.4vh; max-height: 3.4vh; }
+  .ms-pic .ms-st-badge { width: 14px; height: 14px; }
+  .ms-rail-badge { padding: 2px 6px; }
+  .ms-rail-chk { width: 13px; height: 13px; margin-right: 3px; }
+  .ms-rail-ico { width: 14px; height: 14px; }
+  .ms-rail-txt { font-size: 11px; }
 }
 
 @media (max-width: 375px) and (orientation: portrait) {
@@ -220,15 +235,42 @@
   .ms-num { font-size: 18px; }
   .ms-card8 .ms-num { font-size: 15px; }
   .ms-fico { width: 19%; padding: 1px; }
-  .ms-star { width: 17px; height: 17px; }
+  .ms-pic .ms-st-badge { width: 14px; height: 14px; }
+  .ms-rail-badge { padding: 2px 7px; }
+  .ms-rail-chk { width: 13px; height: 13px; margin-right: 3px; }
+  .ms-rail-ico { width: 14px; height: 14px; }
+  .ms-rail-txt { font-size: 11px; }
 }
 
-/* 목표 줄: 상단 슬림 필 바 바로 아래 가운데 크림 유리 캡슐 */
-.ms-goals {
+/* 목표 줄: 상단 슬림 필 바 바로 아래 가운데 따뜻한 원목 나무판 간판 */
+.ms-goals, .ms-bar {
   position: fixed; left: 10px; right: 10px; left: var(--safe-l); right: var(--safe-r);
   top: 58px; top: calc(var(--safe-t) + var(--top-bar-h) + 6px);
-  z-index: 30; display: flex; justify-content: center; pointer-events: none;
+  width: -webkit-fit-content; width: fit-content; max-width: 100%; margin: 0 auto;
+  padding: 5px 20px; box-sizing: border-box;
+  border-radius: 18px;
+  border: 2.5px solid #8a5628;
+  background-color: #dfb074;
+  background-image:
+    -webkit-repeating-linear-gradient(178deg, rgba(138, 86, 40, 0.08) 0px, rgba(138, 86, 40, 0.08) 2px, transparent 2px, transparent 8px),
+    -webkit-linear-gradient(180deg, #f3d7aa 0%, #e3b778 52%, #cb9552 100%);
+  background-image:
+    repeating-linear-gradient(178deg, rgba(138, 86, 40, 0.08) 0px, rgba(138, 86, 40, 0.08) 2px, transparent 2px, transparent 8px),
+    linear-gradient(180deg, #f3d7aa 0%, #e3b778 52%, #cb9552 100%);
+  box-shadow: 0 8px 18px rgba(56, 36, 14, 0.28), 0 3px 0 #6e421b, inset 0 2px 0 rgba(255, 245, 222, 0.78), inset 0 -2px 0 rgba(124, 74, 30, 0.36);
+  z-index: 30; display: flex; align-items: center; justify-content: center; pointer-events: none;
 }
+.ms-goals:before, .ms-goals:after,
+.ms-bar:before, .ms-bar:after {
+  content: ""; position: absolute; top: 50%; width: 8px; height: 8px; margin-top: -4px;
+  border-radius: 50%; pointer-events: none;
+  background: -webkit-radial-gradient(35% 30%, circle, #fff6c9 0%, #e0ab3c 55%, #9b6a15 100%);
+  background: radial-gradient(circle at 35% 30%, #fff6c9 0%, #e0ab3c 55%, #9b6a15 100%);
+  border: 1px solid #754c10;
+  box-shadow: 0 1px 1px rgba(255, 248, 220, 0.72), inset 0 1px 1px rgba(255, 255, 255, 0.65);
+}
+.ms-goals:before, .ms-bar:before { left: 7px; }
+.ms-goals:after, .ms-bar:after { right: 7px; }
 .ms-goal {
   position: relative; display: flex; align-items: center; margin: 0 6px; padding: 4px 12px;
   background: rgba(255, 252, 245, 0.92);
@@ -276,23 +318,31 @@
   display: flex; align-items: center; justify-content: center;
 }
 .ms-clear-crest-ico { width: 100%; height: 100%; object-fit: contain; display: block; }
-.ms-bigstars { display: flex; align-items: center; justify-content: center; margin-bottom: 20px; }
-.ms-bigstars .ms-star {
-  width: 72px; height: 72px; max-width: 22vw; max-height: 22vw; margin: 0 6px;
+.ms-reward-card {
+  display: flex; align-items: center; justify-content: center;
+  padding: 12px 24px; margin-bottom: 20px; border-radius: 24px;
+  background: -webkit-linear-gradient(145deg, #eafaf1 0%, #c6f3da 100%);
+  background: linear-gradient(145deg, #eafaf1 0%, #c6f3da 100%);
+  border: 2px solid #48c774;
+  box-shadow: 0 10px 24px rgba(40, 180, 99, 0.22), inset 0 2px 0 rgba(255, 255, 255, 0.9);
+  -webkit-animation: ms-reward-pop .52s cubic-bezier(.22, 1.4, .45, 1) both;
+  animation: ms-reward-pop .52s cubic-bezier(.22, 1.4, .45, 1) both;
 }
-.ms-bigstars .ms-star-on {
-  -webkit-animation: ms-star-pop .52s cubic-bezier(.22, 1.4, .45, 1) both;
-  animation: ms-star-pop .52s cubic-bezier(.22, 1.4, .45, 1) both;
+.ms-reward-ico-wrap { width: 64px; height: 64px; margin-right: 12px; flex: none; }
+.ms-reward-ico { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ms-reward-plus {
+  font-size: 46px; font-weight: 900; color: #1b6e3c; line-height: 1;
+  text-shadow: 0 2px 0 rgba(255, 255, 255, 0.85);
 }
-@-webkit-keyframes ms-star-pop {
-  0% { opacity: 0; -webkit-transform: scale(0.3) rotate(-18deg); }
-  65% { opacity: 1; -webkit-transform: scale(1.18) rotate(6deg); }
-  100% { opacity: 1; -webkit-transform: scale(1) rotate(0deg); }
+@-webkit-keyframes ms-reward-pop {
+  0% { opacity: 0; -webkit-transform: scale(0.45); }
+  65% { opacity: 1; -webkit-transform: scale(1.12); }
+  100% { opacity: 1; -webkit-transform: scale(1); }
 }
-@keyframes ms-star-pop {
-  0% { opacity: 0; transform: scale(0.3) rotate(-18deg); }
-  65% { opacity: 1; transform: scale(1.18) rotate(6deg); }
-  100% { opacity: 1; transform: scale(1) rotate(0deg); }
+@keyframes ms-reward-pop {
+  0% { opacity: 0; transform: scale(0.45); }
+  65% { opacity: 1; transform: scale(1.12); }
+  100% { opacity: 1; transform: scale(1); }
 }
 .ms-row { display: flex; align-items: center; justify-content: center; }
 .ms-row .ms-btn {
@@ -315,8 +365,9 @@
 @media (max-height: 460px) {
   .ms-clear-card { padding: 14px 20px 16px; border-radius: 22px; }
   .ms-clear-crest { width: 44px; height: 44px; margin-bottom: 6px; padding: 6px; }
-  .ms-bigstars { margin-bottom: 12px; }
-  .ms-bigstars .ms-star { width: 52px; height: 52px; }
+  .ms-reward-card { padding: 8px 18px; margin-bottom: 12px; border-radius: 18px; }
+  .ms-reward-ico-wrap { width: 46px; height: 46px; margin-right: 10px; }
+  .ms-reward-plus { font-size: 34px; }
   .ms-row .ms-btn { width: 54px; height: 54px; padding: 8px; border-radius: 18px; }
 }
 .ms-hidden { visibility: hidden; }
@@ -327,9 +378,13 @@
 @-webkit-keyframes ms-fall { to { -webkit-transform: translateY(110vh) rotate(420deg); } }
 @keyframes ms-fall { to { transform: translateY(110vh) rotate(420deg); } }
 @media (max-width: 600px) {
+  .ms-goals, .ms-bar { padding: 4px 16px; border-radius: 15px; }
+  .ms-goals:before, .ms-bar:before { left: 5px; width: 6px; height: 6px; margin-top: -3px; }
+  .ms-goals:after, .ms-bar:after { right: 5px; width: 6px; height: 6px; margin-top: -3px; }
   .ms-goal { margin: 0 .8vw; padding: 1vw 2.4vw; }
   .ms-ico { width: 8vw; height: 8vw; }
   .ms-arrow { width: 4.8vw; }
+  .ms-bulb { margin: 0 2px 0 4px; }
 }
 
 .ms-bulb {
@@ -354,6 +409,7 @@
 @-webkit-keyframes pl-pulse { from { opacity: .45; } to { opacity: 1; } }
 @keyframes pl-pulse { from { opacity: .45; } to { opacity: 1; } }
 @media (max-height: 499px) {
+  .ms-goals, .ms-bar { padding: 3px 16px; border-radius: 14px; }
   .ms-goal { margin: 0 4px; padding: 2px 10px; }
   .ms-goal .ms-ico { width: 28px; height: 28px; }
   .ms-goal .ms-arrow { width: 18px; }

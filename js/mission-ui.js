@@ -21,7 +21,12 @@
     107: ['tunnel', 'rider'], 108: ['rider', 'cargo'], 109: ['loop', 'cargo'], 110: ['fork', 'rider'], 111: ['fork', 'cargo'], 112: ['loop', 'fork']
   };
   var CHAPTER_COLORS = ['#52c47c', '#5ca9e6', '#f5a642', '#a572db', '#eb6b97', '#3fb8af'];
-  var STATION_THEME_COLORS = ['#e53935', '#1e88e5', '#fbc02d', '#43a047'];
+  var STATION_THEMES = [
+    { idx: 0, bg: '#e53935', rim: '#b71c1c', fg: '#fffdf0' }, // 0 빨강 별
+    { idx: 1, bg: '#1e88e5', rim: '#0d47a1', fg: '#fffdf0' }, // 1 파랑 달
+    { idx: 2, bg: '#fbc02d', rim: '#f57f17', fg: '#fffdf5' }, // 2 노랑 꽃
+    { idx: 3, bg: '#43a047', rim: '#1b5e20', fg: '#fffdf5' }  // 3 초록 나무
+  ];
   var listEl = null, goalsEl = null, clearEl = null, timer = 0, goalMark = [];
 
   var PNG_MAP = {
@@ -124,33 +129,62 @@
     var src = PNG_MAP[key];
     return src ? imgOrSvg(src, fallbackInner, cls) : svg(fallbackInner, cls);
   }
+  function themeSymbolInner(idx, fg) {
+    var i, a, x, y;
+    if (idx === 0) {
+      return '<path d="M12 3.2 L14.6 8.6 L20.6 9.4 L16.2 13.6 L17.3 19.6 L12 16.7 L6.7 19.6 L7.8 13.6 L3.4 9.4 L9.4 8.6Z" fill="' + fg + '"/>';
+    }
+    if (idx === 1) {
+      return '<path d="M14.5 4.2 A8 8 0 1 0 19.8 16.4 A6.2 6.2 0 1 1 14.5 4.2Z" fill="' + fg + '"/>';
+    }
+    if (idx === 2) {
+      var petals = '';
+      for (i = 0; i < 5; i++) {
+        a = -Math.PI * 0.5 + (i * Math.PI * 2) / 5;
+        x = (12 + Math.cos(a) * 4.4).toFixed(1);
+        y = (12 + Math.sin(a) * 4.4).toFixed(1);
+        petals += '<circle cx="' + x + '" cy="' + y + '" r="3.4" fill="' + fg + '"/>';
+      }
+      return petals + '<circle cx="12" cy="12" r="2.8" fill="#ff7043"/>';
+    }
+    return '<rect x="10.4" y="14.2" width="3.2" height="5.4" rx="1" fill="#ffe0b2"/>' +
+      '<circle cx="9.2" cy="12.2" r="3.8" fill="' + fg + '"/>' +
+      '<circle cx="14.8" cy="12.2" r="3.8" fill="' + fg + '"/>' +
+      '<circle cx="12" cy="8.8" r="4.6" fill="' + fg + '"/>';
+  }
+  function themeBadgeSvg(idx) {
+    var n = ((idx || 0) % 4 + 4) % 4, th = STATION_THEMES[n];
+    return '<span class="ms-st-badge"><svg viewBox="0 0 24 24" xmlns="' + NS + '">' +
+      '<circle cx="12" cy="12" r="11" fill="' + th.bg + '" stroke="' + th.rim + '" stroke-width="1.2"/>' +
+      themeSymbolInner(n, th.fg) + '</svg></span>';
+  }
   function stationSvg(i) {
     var idx = ((i || 0) % 4 + 4) % 4;
-    var col = STATION_THEME_COLORS[idx] || '#e53935';
-    return '<span class="ms-st-wrap ' + (clsOrDefault()) + '">' +
-      imgOrSvg('./assets/obj-station.png', STATION_ICON[i] || STATION_ICON[0], 'ms-st-img') +
-      '<span class="ms-st-dot" style="background:' + col + '"></span></span>';
+    return '<span class="ms-st-wrap ms-ico">' +
+      imgOrSvg('./assets/obj-station.png', STATION_ICON[idx] || STATION_ICON[0], 'ms-st-img') +
+      themeBadgeSvg(idx) + '</span>';
   }
-  function clsOrDefault() { return 'ms-ico'; }
   function whoSvg(who) {
     var k = who.k === 'c' ? 'c4' : (who.l % 2 === 1 || who.l === 2 ? 'p2' : 'p0');
     return iconMarkup(k, RIDER_ICON[who.k + who.l] || RIDER_ICON.p0, 'ms-ico');
   }
-  function starSvg(on, delayMs) {
-    var d = delayMs ? ' style="-webkit-animation-delay:' + delayMs + 'ms;animation-delay:' + delayMs + 'ms"' : '';
-    var svgFallback = '<svg class="ms-star-svg" viewBox="0 0 48 48" xmlns="' + NS + '">' +
-      OTHER_ICON.star.replace('<path ', '<path fill="' + (on ? '#fdd835' : '#e2d9cb') + '" stroke="' + (on ? '#f59e0b' : '#c9beae') + '" ') +
-      '</svg>';
-    return '<span class="ms-star ' + (on ? 'ms-star-on' : 'ms-star-off') + '"' + d + '>' +
-      '<img class="ms-star-img" src="./assets/ico-star.png" alt="" onerror="this.style.display=\'none\';if(this.nextSibling)this.nextSibling.style.opacity=\'1\';">' +
-      svgFallback + '</span>';
+  function goalThemeIdx(g, m, game) {
+    var th = -1;
+    if (game && typeof game.stationTheme === 'function' && g.at) {
+      th = game.stationTheme(g.at[0], g.at[1]);
+    }
+    if (th < 0 && m && m.newStation && g.at &&
+        m.newStation.x === g.at[0] && m.newStation.y === g.at[1]) {
+      th = m.newStation.i;
+    }
+    if (th < 0) { th = g.i || 0; }
+    return ((th % 4) + 4) % 4;
   }
-
-  function goalHtml(g) {
+  function goalHtml(g, m, game) {
     var from, to;
     if (g.k === 'loop') { return svg(OTHER_ICON.loop); }
     from = g.k === 'deliver' ? whoSvg(g.who) : iconMarkup('train', OTHER_ICON.train, 'ms-ico');
-    to = g.k === 'pass' ? iconMarkup('tunnel', OTHER_ICON.tunnel, 'ms-ico') : stationSvg(g.i);
+    to = g.k === 'pass' ? iconMarkup('tunnel', OTHER_ICON.tunnel, 'ms-ico') : stationSvg(goalThemeIdx(g, m, game));
     return from + svg(OTHER_ICON.arrow, 'ms-ico ms-arrow') + to;
   }
 
@@ -237,23 +271,27 @@
   }
 
   function cardHtml(m, stars, chap, isNext, showChap) {
-    var s = '', i, g = m.goals[0], chapCol = CHAPTER_COLORS[(chap - 1) % CHAPTER_COLORS.length];
+    var g = m.goals[0], chapCol = CHAPTER_COLORS[(chap - 1) % CHAPTER_COLORS.length];
     var chapBadge = showChap ? '<span class="ms-chap" style="background:' + chapCol + '">' + chap + '</span>' : '';
     var locoPin = isNext ? '<span class="ms-loco-pin">' + imgOrSvg('./assets/ico-school.png', OTHER_ICON.train, 'ms-loco-ico') + '</span>' : '';
-    for (i = 1; i <= 3; i++) { s += starSvg(i <= stars); }
+    var done = stars > 0;
+    var rewardHtml = done
+      ? '<div class="ms-rail-badge ms-rail-done"><span class="ms-rail-chk">' + svg(OTHER_ICON.check, 'ms-rail-chk-ico') + '</span>' +
+        iconMarkup('free', OTHER_ICON.straight, 'ms-rail-ico') + '<span class="ms-rail-txt">+10</span></div>'
+      : '<div class="ms-rail-badge">' + iconMarkup('free', OTHER_ICON.straight, 'ms-rail-ico') + '<span class="ms-rail-txt">+10</span></div>';
     return '<div class="ms-card-roof" style="background:' + chapCol + '"></div>' +
       chapBadge + locoPin +
       '<div class="ms-num">' + displayNum(m) + '</div>' +
-      '<div class="ms-pic">' + goalHtml(g) + '</div>' +
+      '<div class="ms-pic">' + goalHtml(g, m, null) + '</div>' +
       featuresHtml(m) +
-      '<div class="ms-stars">' + s + '</div>';
+      rewardHtml;
   }
 
   function updateSummary(top, sorted, progress) {
-    var sumEl = top.querySelector('.ms-summary'), earned = 0, i;
+    var sumEl = top.querySelector('.ms-summary'), doneCount = 0, i;
     if (!sumEl) { return; }
-    for (i = 0; i < sorted.length; i++) { earned += progress[sorted[i].id] || 0; }
-    sumEl.innerHTML = starSvg(earned > 0) + '<span class="ms-sum-txt">' + earned + '/' + (sorted.length * 3) + '</span>';
+    for (i = 0; i < sorted.length; i++) { if (progress[sorted[i].id]) { doneCount++; } }
+    sumEl.innerHTML = svg(OTHER_ICON.check, 'ms-sum-chk') + '<span class="ms-sum-txt">' + doneCount + '/' + sorted.length + '</span>';
   }
 
   function fillGrid(grid, opt, age) {
@@ -323,11 +361,11 @@
     remove(listEl); remove(clearEl); listEl = null; clearEl = null;
   }
 
-  function showGoals(m, done, parent, onHint) {
+  function showGoals(m, done, parent, onHint, game) {
     var bulb;
     hideGoals();
     goalsEl = make('ms-goals', '', parent || document.body);
-    m.goals.forEach(function (g) { make('ms-goal', goalHtml(g) + '<div class="ms-tick">' + svg(OTHER_ICON.check) + '</div>', goalsEl); });
+    m.goals.forEach(function (g) { make('ms-goal', goalHtml(g, m, game) + '<div class="ms-tick">' + svg(OTHER_ICON.check) + '</div>', goalsEl); });
     goalMark = [];
     if (onHint) { bulb = make('ms-bulb', svg(OTHER_ICON.bulb), goalsEl); onTap(bulb, onHint); }
     setGoals(done || []);
@@ -358,14 +396,16 @@
     }
   }
   function showClear(opt) {
-    var starsHtml = '', i, row, card;
+    var bonus = typeof opt.railBonus === 'number' ? opt.railBonus : (opt.firstClear === false ? 5 : 10), row, card;
     clearTimeout(timer); remove(clearEl);
     clearEl = make('ms ms-clear', '', opt.parent || document.body);
     confetti(clearEl);
     card = make('ms-clear-card', '', clearEl);
     make('ms-clear-crest', iconMarkup('school', OTHER_ICON.train, 'ms-clear-crest-ico'), card);
-    for (i = 1; i <= 3; i++) { starsHtml += starSvg(i <= opt.stars, (i - 1) * 140); }
-    make('ms-bigstars', starsHtml, card);
+    make('ms-reward-card',
+      '<div class="ms-reward-ico-wrap">' + iconMarkup('free', OTHER_ICON.straight, 'ms-reward-ico') + '</div>' +
+      '<div class="ms-reward-plus">+' + bonus + '</div>',
+      card);
     row = make('ms-row ms-hidden', '', card);
     [
       ['ms-btn ms-ok', 'ok', OTHER_ICON.check, 'onNext'],

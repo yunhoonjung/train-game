@@ -55,7 +55,7 @@
   ];
 
   function themeOfStation(st) { return st && isInt(st.i) && st.i >= 0 ? (st.i % THEMES.length) : -1; }
-  function riderRole(r) { return r.kind === 'c' ? 'luggage' : (r.look % 2 === 0 ? 'bunny' : 'bear'); }
+  function riderRole(r) { return r.kind === 'c' ? 'luggage' : ((r.look % 2 === 1 || r.look === 2) ? 'bear' : 'bunny'); }
   function perStationCap(st, kind) {
     var base = KINDS[kind].perStation;
     return st && (st.grand || st.t === 'grandStation') ? base * 2 : base;
@@ -101,6 +101,7 @@
     var leaveStamp = 0;      // 내리는 사람 목록 구성이 바뀔 때 커짐
     var mapCache = null, mapVer = -1;   // 역 표 캐시(선로 version이 같으면 재사용)
     var waitViews = {}, boardViews = [], leaveViews = {}, leaveViewsStamp = -1;
+    var plannedThemes = (opt && opt.plannedThemes) || null;
     var deliveredCb = opt && typeof opt.onDelivered === 'function' ? opt.onDelivered : null;
 
     function emit(e) { out.push(e); }
@@ -239,7 +240,7 @@
         if (mustAlight(r, key, stMap)) {
           n++;
           arrivals[key] = (arrivals[key] || 0) + 1;
-          leaving.push({ id: r.id, kind: r.kind, look: r.look, key: key, age: 0 }); leaveStamp++;
+          leaving.push({ id: r.id, kind: r.kind, role: riderRole(r), look: r.look, key: key, age: 0 }); leaveStamp++;
           riderEvent('alight', r, train, x, y);
           if (r.to === key && st) {
             dev = {
@@ -282,7 +283,7 @@
         if (waitingBy.hasOwnProperty(k) && !stMap[k]) {
           xy = k.split(',');
           waitingBy[k].forEach(function (r) {
-            floating.push({ id: r.id, kind: r.kind, look: r.look, x: +xy[0], y: +xy[1], age: 0 });
+            floating.push({ id: r.id, kind: r.kind, role: riderRole(r), look: r.look, x: +xy[0], y: +xy[1], age: 0 });
             emit({ type: 'float', id: r.id, x: +xy[0], y: +xy[1] });
           });
           delete waitingBy[k]; stamp++;
@@ -351,7 +352,18 @@
     };
 
     function iconAt(key) { var s = key ? stationMap()[key] : null; return s ? s.i : -1; }
-    function themeAt(key) { var s = key ? stationMap()[key] : null; return s ? themeOfStation(s) : -1; }
+    function themeAt(key) {
+      var s = key ? stationMap()[key] : null, th;
+      if (s) {
+        if (typeof game.stationTheme === 'function') {
+          th = game.stationTheme(s.x, s.y);
+          if (th >= 0) { return th; }
+        }
+        return themeOfStation(s);
+      }
+      if (key && plannedThemes && plannedThemes.hasOwnProperty(key)) { return plannedThemes[key]; }
+      return -1;
+    }
     function view(r) {
       return {
         id: r.id, kind: r.kind, role: riderRole(r), look: r.look,
@@ -361,6 +373,7 @@
     }
 
     riders.stationTheme = function (x, y) { return themeAt(keyOf(x, y)); };
+    riders.setPlannedThemes = function (map) { plannedThemes = map || null; stamp++; };
     riders.onDelivered = function (fn) { deliveredCb = typeof fn === 'function' ? fn : null; };
 
     // 손님 상태(stamp)나 역(version)이 같으면 같은 배열을 다시 돌려준다

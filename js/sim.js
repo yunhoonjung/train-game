@@ -22,6 +22,7 @@
      sim.snapshotSwitch(x, y)    → {s, pend} 또는 null (Undo/Redo 스냅샷)
      sim.syncSwitchForCell(x, y, prevPiece, nextPiece, restoreSnap?)
      sim.occupied(x, y)          차량이 칸에 걸쳐 있으면 true
+     sim.footprintOccupied(x, y) 소속 다중 칸 발자국 중 어느 칸이라도 차량이 걸쳐 있으면 true
      sim.routeFor(x, y, from)    현재 분기 상태 반영 출구 변
      sim.exportSw(), sim.loadSw(list), sim.resetSw()
      sim.dumpTrains(), sim.loadTrains(list), sim.resetTrains()
@@ -805,7 +806,16 @@
       return true;
     };
 
+    function footprintOccupied(x, y) {
+      var fp = board.footprintOf ? board.footprintOf(x, y) : [{ x: x, y: y }], k;
+      for (k = 0; k < fp.length; k++) {
+        if (occupied(fp[k].x, fp[k].y)) { return true; }
+      }
+      return false;
+    }
+
     sim.occupied = occupied;
+    sim.footprintOccupied = footprintOccupied;
     sim.routeFor = routeFor;
     sim.snapshotSwitch = snapshotSwitch;
     sim.syncSwitchForCell = syncSwitchForCell;

@@ -11,7 +11,7 @@
      선로 편집: strokeStart/strokeTo/strokeEnd/strokeCancel/stroking, place, tapPiece, rotate, erase, clear, setStation
      되돌리기/다시하기: undo(), canUndo(), redo(), canRedo()
      스마트 배치/끝점: smartPlace(x, y, opt?), openEnds(), previewPath(end, toX, toY, opt?), commitPath(end, toX, toY, opt?)
-     읽기: get, connected, geometry, eachPiece, eachIn, component, stations, stationZone, stationAtTrack, stationComponents, stationTheme, occupied, version, dirty
+     읽기: get, connected, geometry, eachPiece, eachIn, component, stations, stationZone, stationAtTrack, stationComponents, stationTheme, occupied, footprint, footprintOf, ownerOf, auxAt, version, dirty
      기차: startTrain, stopTrain, addTrain, removeTrain, trainCount, setTrainStyle, update, pose(i)->{x,y,angle,backward,state,style}, poses, setSpeed, reverse, hold, setKind
      분기: toggleSwitch, switchAt, exportSw
      개수: setBudget, getBudget, short
@@ -51,6 +51,7 @@
     var shape = board.shape;
     var n = board.n;
     var history = TrainHistory.create(MAX_UNDO);
+    var auxUndo = [], auxRedo = [];   // history 스택과 1:1 동기화되는 보조 점유(aux) diff 스택
     var events = [];
     var change = null;       // 편집 중: key → {piece, fx, sw}
     var stroke = null;       // {mode, saved, path, last, base, shortAt}
@@ -82,14 +83,22 @@
     }
 
     // ---- 개수(예산) ----
-    function heldKind(piece, isFx) {
-      return piece && !isFx ? board.kindOf(piece) : null;
+    function sameAux(a, b) {
+      if (a === b) { return true; }
+      if (!a || !b) { return false; }
+      return a.ownerKey === b.ownerKey && a.owned === b.owned;
+    }
+    function isOwnedTunnelRail(piece, auxInfo) {
+      return !!(piece && auxInfo && auxInfo.owned && piece.t === 'straight');
+    }
+    function heldKind(piece, isFx, auxInfo) {
+      return piece && !isFx && !isOwnedTunnelRail(piece, auxInfo) ? board.kindOf(piece) : null;
     }
     function needOf(pairs) {
       var need = { rail: 0, obj: 0 }, k, a, b, ca, cb;
       for (k = 0; k < pairs.length; k++) {
-        a = heldKind(pairs[k].p0, pairs[k].fx0);
-        b = heldKind(pairs[k].p1, pairs[k].fx1);
+        a = heldKind(pairs[k].p0, pairs[k].fx0, pairs[k].aux0);
+        b = heldKind(pairs[k].p1, pairs[k].fx1, pairs[k].aux1);
         ca = a ? board.pieceCost(pairs[k].p0) : 0;
         cb = b ? board.pieceCost(pairs[k].p1) : 0;
         if (a) { need[a] -= ca; }
@@ -109,10 +118,24 @@
     function applyNeed(base, need) {
       setBud(limitBud(base.rail - need.rail, 'rail'), limitBud(base.obj - need.obj, 'obj'));
     }
-    function pairsFromCells(cells, back) {
+    function auxMapFromDiff(auxDiff) {
+      var map = {}, k, a;
+      if (!auxDiff) { return map; }
+      for (k = 0; k < auxDiff.length; k++) {
+        a = auxDiff[k];
+        map[board.keyOf(a.x, a.y)] = a;
+      }
+      return map;
+    }
+    function pairsFromCells(cells, back, auxDiff) {
+      var aMap = auxMapFromDiff(auxDiff);
       return cells.map(function (c) {
-        return back ? { p0: c.after, fx0: c.fxAfter, p1: c.before, fx1: c.fxBefore }
-          : { p0: c.before, fx0: c.fxBefore, p1: c.after, fx1: c.fxAfter };
+        var ae = aMap[board.keyOf(c.x, c.y)];
+        var ab = ae ? ae.before : null;
+        var aa = ae ? ae.after : null;
+        return back
+          ? { p0: c.after, fx0: c.fxAfter, aux0: aa, p1: c.before, fx1: c.fxBefore, aux1: ab }
+          : { p0: c.before, fx0: c.fxBefore, aux0: ab, p1: c.after, fx1: c.fxAfter, aux1: aa };
       });
     }
 
@@ -121,15 +144,34 @@
       return {
         piece: board.get(x, y),
         fx: board.isFixed(x, y),
-        sw: sim.snapshotSwitch(x, y)
+        sw: sim.snapshotSwitch(x, y),
+        aux: board.auxAt(x, y)
       };
     }
 
-    function put(x, y, piece, fxFlag, restoreSw) {
-      var key = board.keyOf(x, y), prev, prevFx;
+    function recordSnap(x, y) {
+      var key = board.keyOf(x, y);
       if (!board.inside(x, y)) { return; }
       if (change && !has(change, key)) { change[key] = snapCell(x, y); }
       if (stroke && !has(stroke.saved, key)) { stroke.saved[key] = snapCell(x, y); }
+    }
+
+    function setAuxCell(ax, ay, px, py, owned) {
+      if (!board.inside(ax, ay)) { return; }
+      recordSnap(ax, ay);
+      board.setAux(ax, ay, px, py, owned);
+    }
+
+    function clearAuxCell(ax, ay) {
+      if (!board.inside(ax, ay)) { return; }
+      recordSnap(ax, ay);
+      board.clearAux(ax, ay);
+    }
+
+    function put(x, y, piece, fxFlag, restoreSw) {
+      var prev, prevFx;
+      if (!board.inside(x, y)) { return; }
+      recordSnap(x, y);
       prev = board.get(x, y);
       prevFx = board.isFixed(x, y);
       if (fxFlag === undefined) {
@@ -140,6 +182,36 @@
     }
 
     function putAt(c, piece, fxFlag, restoreSw) { put(c.x, c.y, piece, fxFlag, restoreSw); }
+
+    function releaseOwnedAux(px, py) {
+      var list = board.auxCellsOf(px, py), k, item;
+      for (k = 0; k < list.length; k++) {
+        item = list[k];
+        if (item.owned && board.get(item.x, item.y)) {
+          put(item.x, item.y, null, false, null);
+        }
+        clearAuxCell(item.x, item.y);
+      }
+    }
+
+    function claimMultiAux(x, y, type, r) {
+      var fp = board.footprint(x, y, type, r), k, c, ep;
+      for (k = 0; k < fp.length; k++) {
+        c = fp[k];
+        if (c.x === x && c.y === y) { continue; }
+        ep = board.get(c.x, c.y);
+        if (type === 'tunnel') {
+          if (!ep) {
+            put(c.x, c.y, board.makePiece('straight', r % 2, null), false, null);
+            setAuxCell(c.x, c.y, x, y, true);
+          } else {
+            setAuxCell(c.x, c.y, x, y, false);
+          }
+        } else {
+          setAuxCell(c.x, c.y, x, y, !ep);
+        }
+      }
+    }
 
     function diffCells(saved) {
       var keys = [], list = [], k, key, x, y, before, now, nowFx;
@@ -160,6 +232,44 @@
       return list;
     }
 
+    function diffAux(saved) {
+      var keys = [], list = [], k, key, x, y, before, now;
+      for (k in saved) { if (has(saved, k)) { keys.push(+k); } }
+      keys.sort(byNumber);
+      for (k = 0; k < keys.length; k++) {
+        key = keys[k]; x = board.keyX(key); y = board.keyY(key);
+        before = saved[key].aux || null; now = board.auxAt(x, y);
+        if (!sameAux(before, now)) {
+          list.push({ x: x, y: y, before: before, after: now });
+        }
+      }
+      return list;
+    }
+
+    function restoreAux(auxDiff, mode) {
+      var k, a, info;
+      if (!auxDiff) { return; }
+      for (k = 0; k < auxDiff.length; k++) {
+        a = auxDiff[k];
+        info = mode === 'undo' ? a.before : a.after;
+        if (info) { board.setAux(a.x, a.y, info.px, info.py, info.owned); }
+        else { board.clearAux(a.x, a.y); }
+      }
+    }
+
+    function restoreSaved(saved) {
+      var k, key, snap, x, y;
+      for (k in saved) {
+        if (has(saved, k)) {
+          key = +k; snap = saved[key];
+          x = board.keyX(key); y = board.keyY(key);
+          put(x, y, snap.piece, snap.fx, snap.sw);
+          if (snap.aux) { board.setAux(x, y, snap.aux.px, snap.aux.py, snap.aux.owned); }
+          else { board.clearAux(x, y); }
+        }
+      }
+    }
+
     function touched() {
       game.version++;
       board.touchComp();
@@ -176,16 +286,19 @@
       }
     }
 
-    function commit(kind, cells, need) {
+    function commit(kind, cells, need, auxDiff) {
       var delta = need ? { rail: -need.rail, obj: -need.obj } : { rail: 0, obj: 0 };
       history.push({ kind: kind, cells: cells, budgetDelta: delta });
+      auxUndo.push(auxDiff || []);
+      if (auxUndo.length > MAX_UNDO) { auxUndo.shift(); }
+      auxRedo.length = 0;
       touched();
       sim.clearLoops();
       emit({ type: 'edit', kind: kind, x: cells[0].x, y: cells[0].y });
       if (kind === 'place' || kind === 'turn') { emitNotePreviews(cells); }
     }
 
-    function restoreCells(cells, mode) {
+    function restoreCells(cells, mode, auxDiff) {
       var k, c;
       if (mode === 'undo') {
         for (k = cells.length - 1; k >= 0; k--) {
@@ -198,27 +311,29 @@
           put(c.x, c.y, c.after, c.fxAfter, c.swAfter);
         }
       }
+      restoreAux(auxDiff, mode);
     }
 
     function edit(kind, fn) {
-      var cells, need, lack;
+      var cells, auxDiff, need, lack;
       game.strokeEnd();
       change = {};
       fn();
       cells = diffCells(change);
+      auxDiff = diffAux(change);
       change = null;
-      if (!cells.length) { return false; }
-      need = needOf(pairsFromCells(cells, false));
+      if (!cells.length) { restoreAux(auxDiff, 'undo'); return false; }
+      need = needOf(pairsFromCells(cells, false, auxDiff));
       if (bud) {
         lack = lacking(need, bud);
         if (lack) {
-          restoreCells(cells, 'undo');
+          restoreCells(cells, 'undo', auxDiff);
           emit({ type: 'short', kind: lack });
           return false;
         }
         applyNeed(bud, need);
       }
-      commit(kind, cells, need);
+      commit(kind, cells, need, auxDiff);
       return true;
     }
 
@@ -227,17 +342,39 @@
       var old = board.get(c.x, c.y);
       var turn = Math.min((a - b + n) % n, (b - a + n) % n);
       var types = old ? [old.t, shape.byTurn[turn]] : [shape.byTurn[turn]];
-      var k, r, links;
+      var sec = board.auxAt(c.x, c.y), ownerP, k, r, links, nextType, nr;
       if (board.exitFor(c.x, c.y, a) === b) { return; }
+      if (sec) {
+        ownerP = board.get(sec.px, sec.py);
+        if (!ownerP || ownerP.t === 'grandStation') { return; }
+        if (turn !== n / 2 || (through && old && old.t === shape.byTurn[n / 2])) { return; }
+        nr = (a % 2 === 0) ? 1 : 0;
+        if (!board.isAlignedStraight({ t: 'straight', r: nr }, ownerP.r)) { return; }
+        if (!old && ownerP.t === 'station') {
+          putAt(c, board.makePiece('straight', nr, null));
+          setAuxCell(c.x, c.y, sec.px, sec.py, false);
+        }
+        return;
+      }
       if (through && old && old.t === shape.byTurn[n / 2] && turn === n / 2) {
         putAt(c, board.makePiece(shape.cross, 0, old));
         return;
       }
       for (k = 0; k < types.length; k++) {
+        nextType = types[k];
         for (r = 0; r < n; r++) {
-          links = TrainBoard.pieceLinks(shape, { t: types[k], r: r });
+          links = TrainBoard.pieceLinks(shape, { t: nextType, r: r });
           if (links.length === 1 && TrainBoard.sameLink(links[0], a, b)) {
-            putAt(c, board.makePiece(types[k], r, old));
+            if (old && board.isMulti(old) && nextType === old.t) {
+              nr = r % 2;
+              if (!board.canPlaceFootprint(c.x, c.y, old.t, nr, board.keyOf(c.x, c.y))) { return; }
+              releaseOwnedAux(c.x, c.y);
+              putAt(c, board.makePiece(nextType, nr, old));
+              claimMultiAux(c.x, c.y, old.t, nr);
+              return;
+            }
+            if (old && board.isMulti(old)) { releaseOwnedAux(c.x, c.y); }
+            putAt(c, board.makePiece(nextType, r, old));
             return;
           }
         }
@@ -278,25 +415,32 @@
       return has(stroke.saved, key) ? stroke.saved[key].piece : board.get(c.x, c.y);
     }
     function layPrefix(len) {
-      var saved = stroke.saved, path = stroke.path, k, key, snap;
-      for (k in saved) {
-        if (has(saved, k)) {
-          key = +k; snap = saved[key];
-          put(board.keyX(key), board.keyY(key), snap.piece, snap.fx, snap.sw);
-        }
-      }
+      var saved = stroke.saved, path = stroke.path;
+      restoreSaved(saved);
       if (stroke.mode === 'erase') {
-        path.forEach(function (c) { putAt(c, null, false, null); });
+        path.forEach(function (c) {
+          var owner = board.ownerOf(c.x, c.y);
+          if (owner) {
+            releaseOwnedAux(owner.x, owner.y);
+            putAt(owner, null, false, null);
+          } else {
+            putAt(c, null, false, null);
+          }
+        });
       } else {
         layPath(len < path.length ? path.slice(0, len) : path);
       }
     }
     function strokeNeed() {
-      var pairs = [], k, key, snap;
+      var pairs = [], k, key, snap, x, y;
       for (k in stroke.saved) {
         if (has(stroke.saved, k)) {
           key = +k; snap = stroke.saved[key];
-          pairs.push({ p0: snap.piece, fx0: snap.fx, p1: board.get(board.keyX(key), board.keyY(key)), fx1: board.isFixed(board.keyX(key), board.keyY(key)) });
+          x = board.keyX(key); y = board.keyY(key);
+          pairs.push({
+            p0: snap.piece, fx0: snap.fx, aux0: snap.aux || null,
+            p1: board.get(x, y), fx1: board.isFixed(x, y), aux1: board.auxAt(x, y)
+          });
         }
       }
       return needOf(pairs);
@@ -315,13 +459,20 @@
       if (stroke.shortAt !== total) { stroke.shortAt = total; emit({ type: 'short', kind: lack }); }
     }
     function rebuild() {
-      var saved = stroke.saved, before = {}, k, key, changed = false;
-      for (k in saved) { if (has(saved, k)) { key = +k; before[key] = board.atKey(key); } }
+      var saved = stroke.saved, before = {}, beforeAux = {}, k, key, changed = false;
+      for (k in saved) {
+        if (has(saved, k)) {
+          key = +k;
+          before[key] = board.atKey(key);
+          beforeAux[key] = board.auxAt(board.keyX(key), board.keyY(key));
+        }
+      }
       fitPrefix();
       for (k in saved) {
         if (has(saved, k)) {
           key = +k;
-          if (!TrainBoard.samePiece(has(before, key) ? before[key] : saved[key].piece, board.atKey(key))) {
+          if (!TrainBoard.samePiece(has(before, key) ? before[key] : saved[key].piece, board.atKey(key)) ||
+              !sameAux(beforeAux[key], board.auxAt(board.keyX(key), board.keyY(key)))) {
             changed = true; break;
           }
         }
@@ -408,22 +559,18 @@
     game.strokeEnd = function () {
       if (!stroke) { return false; }
       if (stroke.mode === 'draw') { closeLoop(); }
-      var s = stroke, cells = diffCells(s.saved), need = needOf(pairsFromCells(cells, false));
+      var s = stroke, cells = diffCells(s.saved), auxDiff = diffAux(s.saved);
+      var need = needOf(pairsFromCells(cells, false, auxDiff));
       stroke = null;
-      if (!cells.length) { sim.syncAll(); return false; }
+      if (!cells.length) { restoreAux(auxDiff, 'undo'); sim.syncAll(); return false; }
       if (s.mode === 'draw') { sim.setLastStart(s.path[0]); }
-      commit(s.mode === 'erase' ? 'erase' : 'stroke', cells, need);
+      commit(s.mode === 'erase' ? 'erase' : 'stroke', cells, need, auxDiff);
       return true;
     };
     game.strokeCancel = function () {
       if (!stroke) { return false; }
-      var saved = stroke.saved, changed = diffCells(saved).length > 0, k, key, snap;
-      for (k in saved) {
-        if (has(saved, k)) {
-          key = +k; snap = saved[key];
-          put(board.keyX(key), board.keyY(key), snap.piece, snap.fx, snap.sw);
-        }
-      }
+      var saved = stroke.saved, changed = diffCells(saved).length > 0 || diffAux(saved).length > 0;
+      restoreSaved(saved);
       if (bud && stroke.base) { setBud(stroke.base.rail, stroke.base.obj); }
       stroke = null;
       if (changed) { touched(); } else { sim.syncAll(); }
@@ -432,11 +579,36 @@
     game.stroking = function () { return !!stroke; };
 
     // ---- 조각 놓기, 돌리기, 지우기, 스마트 배치 ----
-    function placeAs(kind, x, y, type, rot) {
+    function placeAs(kind, x, y, type, rot, opt) {
+      var count, r, old, sec, ownerP, ign;
       if (!board.inside(x, y) || !has(shape.pieces, type)) { return false; }
+      count = board.rotations(type);
+      r = isNum(rot) ? ((Math.round(rot) % count) + count) % count : board.bestRotation(x, y, type, opt && opt.blockedFn);
+      if (board.isMulti(type)) {
+        old = board.get(x, y);
+        ign = old && board.isMulti(old) ? board.keyOf(x, y) : -1;
+        if (!board.canPlaceFootprint(x, y, type, r, ign, opt && opt.blockedFn)) { return false; }
+        return edit(kind, function () {
+          releaseOwnedAux(x, y);
+          put(x, y, board.makePiece(type, r, board.get(x, y)));
+          claimMultiAux(x, y, type, r);
+        });
+      }
+      sec = board.auxAt(x, y);
+      if (sec) {
+        ownerP = board.get(sec.px, sec.py);
+        if (!ownerP || ownerP.t === 'grandStation') { return false; }
+        if ((type !== 'straight' && type !== 'mu') || !board.isAlignedStraight({ t: type, r: r }, ownerP.r)) {
+          return false;
+        }
+        return edit(kind, function () {
+          if (type === 'straight') { lastDir = r % 2; }
+          put(x, y, board.makePiece(type, r, board.get(x, y)));
+          setAuxCell(x, y, sec.px, sec.py, false);
+        });
+      }
       return edit(kind, function () {
-        var count = board.rotations(type);
-        var r = isNum(rot) ? ((Math.round(rot) % count) + count) % count : board.bestRotation(x, y, type);
+        if (board.isMulti(board.get(x, y))) { releaseOwnedAux(x, y); }
         if (type === 'straight') { lastDir = r % 2; }
         put(x, y, board.makePiece(type, r, board.get(x, y)));
       });
@@ -445,14 +617,26 @@
     game.place = function (x, y, type, rot) { return placeAs('place', x, y, type, rot); };
 
     game.rotate = function (x, y) {
-      var p = board.get(x, y);
-      if (!p || (board.swDef(p) && sim.occupied(x, y))) { return false; }
-      return placeAs('turn', x, y, p.t, p.r + 1);
+      var target = board.ownerOf(x, y), tx, ty, p;
+      if (!target) { return false; }
+      tx = target.x; ty = target.y;
+      p = board.get(tx, ty);
+      if (!p || (board.swDef(p) && sim.occupied(tx, ty))) { return false; }
+      if (board.isMulti(p) && sim.running && sim.footprintOccupied(tx, ty)) { return false; }
+      return placeAs('turn', tx, ty, p.t, p.r + 1);
     };
 
     game.tapPiece = function (x, y, type) {
-      var p = board.get(x, y);
+      var p, sec, ownerP;
       if (!board.inside(x, y) || !has(shape.pieces, type)) { return false; }
+      sec = board.auxAt(x, y);
+      if (sec) {
+        ownerP = board.get(sec.px, sec.py);
+        if (ownerP && ownerP.t === type) { return game.rotate(sec.px, sec.py); }
+        if (board.isMulti(type)) { return false; }
+        return game.place(x, y, type);
+      }
+      p = board.get(x, y);
       if (p && p.t === type) { return game.rotate(x, y); }
       if (p && shape.pieces[type].onStraight) {
         if (board.pieceLinks(p).length > 1) { return false; }
@@ -466,10 +650,24 @@
        opt {allowed?, allowCross?, rule?: 'fixed'|'turn'|'blocked'|null, lastDir?}
        반환: {changed, action, x, y, piece?, switchResult?, note?} */
     game.smartPlace = function (x, y, opt) {
-      var p, rule, spec, ok, cands, idx, next, swRes, noteVal;
+      var p, sec, ox, oy, ownerP, rule, spec, ok, cands, idx, next, swRes, noteVal;
       if (!board.inside(x, y)) { return { changed: false, action: 'none', x: x, y: y }; }
       rule = opt && opt.rule;
       if (rule === 'blocked') { return { changed: false, action: 'blocked', x: x, y: y }; }
+      sec = board.auxAt(x, y);
+      if (sec) {
+        ox = sec.px; oy = sec.py; ownerP = board.get(ox, oy);
+        if (ownerP && board.isStation(ownerP)) {
+          return { changed: false, action: 'station', x: ox, y: oy, piece: ownerP };
+        }
+        if (ownerP && ownerP.t === 'tunnel') {
+          if (rule === 'fixed' || (sim.running && sim.footprintOccupied(ox, oy))) {
+            return { changed: false, action: 'blocked', x: ox, y: oy, piece: ownerP };
+          }
+          ok = game.rotate(ox, oy);
+          return { changed: ok, action: 'rotate', x: ox, y: oy, piece: board.get(ox, oy) };
+        }
+      }
       p = board.get(x, y);
       if (!p) {
         if (rule === 'fixed' || rule === 'turn') { return { changed: false, action: 'blocked', x: x, y: y }; }
@@ -499,7 +697,7 @@
         if (!ok) { emit({ type: 'notePreview', x: x, y: y, n: noteVal }); }
         return { changed: ok, action: 'note', x: x, y: y, note: noteVal, piece: board.get(x, y) };
       }
-      if (sim.running && sim.occupied(x, y)) {
+      if (sim.running && (p.t === 'tunnel' ? sim.footprintOccupied(x, y) : sim.occupied(x, y))) {
         return { changed: false, action: 'blocked', x: x, y: y, piece: p };
       }
       if (p.t === 'tunnel') {
@@ -562,13 +760,22 @@
     };
 
     game.erase = function (x, y) {
+      var owner;
       if (!board.inside(x, y)) { return false; }
-      return edit('erase', function () { put(x, y, null, false, null); });
+      owner = board.ownerOf(x, y);
+      if (!owner) { return false; }
+      return edit('erase', function () {
+        releaseOwnedAux(owner.x, owner.y);
+        put(owner.x, owner.y, null, false, null);
+      });
     };
 
     game.clear = function () {
       return edit('clear', function () {
-        board.eachRaw(function (x, y) { put(x, y, null, false, null); });
+        board.eachRaw(function (x, y) {
+          releaseOwnedAux(x, y);
+          put(x, y, null, false, null);
+        });
       });
     };
 
@@ -606,41 +813,47 @@
     game.canRedo = function () { return history.canRedo(); };
 
     game.undo = function () {
-      var done;
+      var done, auxDiff;
       if (stroke && game.strokeCancel()) { return true; }
+      auxDiff = auxUndo.length ? auxUndo[auxUndo.length - 1] : null;
       done = history.undo(function (entry) {
         var need, lack;
         if (bud) {
-          need = needOf(pairsFromCells(entry.cells, true));
+          need = needOf(pairsFromCells(entry.cells, true, auxDiff));
           lack = lacking(need, bud);
           if (lack) { emit({ type: 'short', kind: lack }); return false; }
           applyNeed(bud, need);
         }
-        restoreCells(entry.cells, 'undo');
+        restoreCells(entry.cells, 'undo', auxDiff);
         touched();
         sim.clearLoops();
         emit({ type: 'edit', kind: 'undo', x: entry.cells[0].x, y: entry.cells[0].y });
         return true;
       });
+      if (done && auxUndo.length) { auxRedo.push(auxUndo.pop()); }
       return done;
     };
 
     game.redo = function () {
+      var done, auxDiff;
       if (stroke) { return false; }
-      return history.redo(function (entry) {
+      auxDiff = auxRedo.length ? auxRedo[auxRedo.length - 1] : null;
+      done = history.redo(function (entry) {
         var need, lack;
         if (bud) {
-          need = needOf(pairsFromCells(entry.cells, false));
+          need = needOf(pairsFromCells(entry.cells, false, auxDiff));
           lack = lacking(need, bud);
           if (lack) { emit({ type: 'short', kind: lack }); return false; }
           applyNeed(bud, need);
         }
-        restoreCells(entry.cells, 'redo');
+        restoreCells(entry.cells, 'redo', auxDiff);
         touched();
         sim.clearLoops();
         emit({ type: 'edit', kind: 'redo', x: entry.cells[0].x, y: entry.cells[0].y });
         return true;
       });
+      if (done && auxRedo.length) { auxUndo.push(auxRedo.pop()); }
+      return done;
     };
 
     // ---- 읽기 ----
@@ -655,6 +868,10 @@
     game.stationAtTrack = board.stationAtTrack;
     game.stationComponents = function (x, y) { return board.stationComponents(x, y, emitJoined); };
     game.stationTheme = board.stationTheme;
+    game.footprint = board.footprint;
+    game.footprintOf = board.footprintOf;
+    game.ownerOf = board.ownerOf;
+    game.auxAt = board.auxAt;
     game.dirty = board.dirty;
     game.component = function (x, y) { return board.component(x, y, emitJoined); };
 
@@ -686,8 +903,10 @@
 
     // ---- 저장/불러오기 ----
     game.dump = function () {
-      var pf = board.dumpPiecesAndFixed();
-      return { p: pf.p, fx: pf.fx, st: board.stations(), sw: sim.exportSw(), tr: sim.dumpTrains() };
+      var pf = board.dumpPiecesAndFixed(), ax = board.dumpAux();
+      var out = { p: pf.p, fx: pf.fx, st: board.stations(), sw: sim.exportSw(), tr: sim.dumpTrains() };
+      if (ax.length) { out.aux = ax; }
+      return out;
     };
 
     game.load = function (obj, opt) {
@@ -696,6 +915,7 @@
       if (stroke && bud && stroke.base) { setBud(stroke.base.rail, stroke.base.obj); }
       board.reset(board.w, board.h);
       history.clear();
+      auxUndo.length = 0; auxRedo.length = 0;
       change = null; stroke = null; events = [];
       sim.resetSw();
       sim.resetTrains();
@@ -706,6 +926,7 @@
       dropped += board.loadStations(obj.st, function (x, y, piece, fxFlag) {
         board.setCell(x, y, piece, fxFlag);
       });
+      dropped += board.loadAux(obj.aux);
       dropped += sim.loadSw(obj.sw);
       dropped += sim.loadTrains(obj.tr);
       syncSimProps();

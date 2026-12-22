@@ -10,15 +10,18 @@
      SHAPES, ICON_COUNT, NAME_MAX, NOTE_COUNT, LEGACY_Y
      linkGeometry(shape, a, b), pointAt(geometry, f)
      pieceLinks(shape, piece), rotations(shape, type), samePiece(a, b)
+     footprint(x, y, t, r)           다중 칸 발자국 [{x, y}, ...] (station/tunnel 2칸, grandStation 3칸, r%2 가로/세로)
      specFromMask(mask, opt?)        4방향 비트마스크(N1,E2,S4,W8) → {t, r} (16케이스 진리표)
      makeRng(seed)                   seed 정수 → function() 0 이상 1 미만
 
    board 공개 함수:
      inside(x, y), get(x, y), setCell(x, y, piece, isFx), isFixed(x, y)
+     footprint(x, y, t, r), footprintOf(x, y), isMulti(typeOrPiece), canPlaceFootprint(x, y, type, r, ignoreOwnerKey?, blockedFn?)
+     auxAt(x, y), ownerOf(x, y), setAux(ax, ay, px, py, owned), clearAux(ax, ay), auxCellsOf(px, py)
      eachPiece(fn), eachIn(x0, y0, x1, y1, fn), stations(), nearestTrack(px, py)
      opp(d), exitFor(x, y, from), facing(x, y, d), connected(x, y, d), connectedEnds(c)
      dirTo(a, b), swDef(p), openLinks(p, s), isStraightLike(p), kindOf(p), isStation(p)
-     makePiece(type, r, old), bestRotation(x, y, type), geometry(a, b)
+     makePiece(type, r, old), bestRotation(x, y, type, blockedFn?), geometry(a, b)
      component(x, y), refreshComponents(onJoined), dirty(), markDirty(x, y), markAllDirty(), touchComp()
      setSwitchReader(fn)             fn(x, y) → 열린 길 배열 또는 null (분기 상태 반영)
      smartSpec(x, y, opt?)           빈 칸(x,y) 스마트 자동연결 결과 {t, r, mask}
@@ -26,7 +29,7 @@
      openEnds()                      열린 끝점 배열 [{x, y, dir, ux, uy, px, py, ringX, ringY, nx, ny}]
      previewPath(startEnd, toX, toY, opt?)  직교 최단(회피) 경로 및 스냅/예산 계산
      isGrandStation(p), pieceCost(p), stationTheme(x, y), stationZone(x, y), stationAtTrack(x, y), stationComponents(x, y)
-     loadPieces(list, fixed, fxList), loadStations(list), dumpPieces(), dumpFixed(), isLegacyY(x, y), reset(w, h) */
+     loadPieces(list, fixed, fxList), loadStations(list), loadAux(list), dumpPiecesAndFixed(), dumpAux(), isLegacyY(x, y), reset(w, h) */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) { module.exports = factory(require('./grid.js')); }
   else { root.TrainBoard = factory(root.TrainGrid); }
@@ -71,11 +74,11 @@
       pieces: {
         straight: { links: [[1, 3]], no: 0, c: 'rail' },
         curve: { links: [[0, 1]], no: 1, c: 'rail' },
-        station: { links: [[1, 3]], no: 2, onStraight: true, station: true, c: 'obj' },
-        tunnel: { links: [[1, 3]], no: 3, onStraight: true, c: 'obj' },
+        station: { links: [[1, 3]], no: 2, onStraight: true, station: true, c: 'obj', fp: [[0, 0], [1, 0]] },
+        tunnel: { links: [[1, 3]], no: 3, onStraight: true, c: 'obj', fp: [[0, 0], [1, 0]] },
         cross: { links: [[1, 3], [0, 2]], no: 4, c: 'rail', sw: { states: [[[1, 3], [0, 2]], [[0, 3], [1, 2]], [[0, 1], [2, 3]]] } },
         mu: { links: [[1, 3]], no: 8, onStraight: true, c: 'rail', note: true },
-        grandStation: { links: [[1, 3]], no: 9, station: true, grand: true, c: 'obj', budgetCost: 2 }
+        grandStation: { links: [[1, 3]], no: 9, station: true, grand: true, c: 'obj', budgetCost: 2, fp: [[-1, 0], [0, 0], [1, 0]] }
       },
       cross: 'cross',
       byTurn: { 1: 'curve', 2: 'straight' },
@@ -127,11 +130,28 @@
   }
 
   function rotations(shape, type) {
-    if (shape.pieces[type].grand) { return 1; }
     var first = linkKey(shape, { t: type, r: 0 });
     var r = 1;
     while (r < shape.n && linkKey(shape, { t: type, r: r }) !== first) { r++; }
     return r;
+  }
+
+  function normVert(r) {
+    var ri = isNum(r) ? Math.round(r) : 0;
+    return (((ri % 2) + 2) % 2) === 1;
+  }
+
+  /* 다중 칸 발자국 [{x, y}, ...]. station/tunnel은 가로/세로 2칸, grandStation은 가로/세로 3칸. */
+  function footprint(x, y, t, r, shapeOpt) {
+    var shape = shapeOpt || SHAPES.square;
+    var def = t && has(shape.pieces, t) ? shape.pieces[t] : null;
+    var fp = def && def.fp, vert, out = [], k;
+    if (!fp) { return [{ x: x, y: y }]; }
+    vert = normVert(r);
+    for (k = 0; k < fp.length; k++) {
+      out.push(vert ? { x: x + fp[k][1], y: y + fp[k][0] } : { x: x + fp[k][0], y: y + fp[k][1] });
+    }
+    return out;
   }
 
   /* 변 a에서 변 b로 가는 길의 모양(칸 가운데가 0,0). */
@@ -250,6 +270,7 @@
     var grid = TrainGrid.create(w, h);
     var stationKeys = {};
     var fixedKeys = {};            // 명시적 fixed 칸 맵 (key → true)
+    var aux = {};                  // 보조 점유 맵 (secKey → {owner: primKey, owned: bool})
     var legacyY = {};              // 불러오다 곧은 레일로 바꾼 옛 Y분기 칸 번호
     var comp = {}, compNext = 0, compDirty = true;
     var dirtyBox = null;
@@ -274,6 +295,80 @@
     function atKey(key) { return grid.get(keyX(key), keyY(key)); }
     function isStation(p) { return !!(p && shape.pieces[p.t].station); }
     function isGrandStation(p) { return !!(p && shape.pieces[p.t].grand); }
+    function isMulti(tOrP) {
+      var t = typeof tOrP === 'string' ? tOrP : (tOrP ? tOrP.t : null);
+      return !!(t && has(shape.pieces, t) && shape.pieces[t].fp);
+    }
+    function boardFootprint(x, y, t, r) { return footprint(x, y, t, r, shape); }
+    function auxAt(x, y) {
+      var key = keyOf(x, y), entry;
+      if (!inside(x, y) || !has(aux, key)) { return null; }
+      entry = aux[key];
+      return { px: keyX(entry.owner), py: keyY(entry.owner), ownerKey: entry.owner, owned: entry.owned };
+    }
+    function ownerOf(x, y) {
+      var key = keyOf(x, y);
+      if (!inside(x, y)) { return null; }
+      if (has(aux, key)) { return { x: keyX(aux[key].owner), y: keyY(aux[key].owner) }; }
+      return get(x, y) ? { x: x, y: y } : null;
+    }
+    function footprintOf(x, y) {
+      var own = ownerOf(x, y), p;
+      if (!own) { return inside(x, y) ? [{ x: x, y: y }] : []; }
+      p = get(own.x, own.y);
+      return p ? boardFootprint(own.x, own.y, p.t, p.r) : [{ x: x, y: y }];
+    }
+    function setAux(ax, ay, px, py, owned) {
+      if (!inside(ax, ay) || !inside(px, py)) { return; }
+      aux[keyOf(ax, ay)] = { owner: keyOf(px, py), owned: !!owned };
+      markDirty(ax, ay);
+    }
+    function clearAux(ax, ay) {
+      var key = keyOf(ax, ay);
+      if (!inside(ax, ay) || !has(aux, key)) { return; }
+      delete aux[key];
+      markDirty(ax, ay);
+    }
+    function auxCellsOf(px, py) {
+      var primKey = keyOf(px, py), out = [], k;
+      for (k in aux) {
+        if (has(aux, k) && aux[k].owner === primKey) {
+          out.push({ x: keyX(+k), y: keyY(+k), owned: aux[k].owned });
+        }
+      }
+      out.sort(function (a, b) { return keyOf(a.x, a.y) - keyOf(b.x, b.y); });
+      return out;
+    }
+    function isAlignedStraight(p, r) {
+      return !!(p && (p.t === 'straight' || p.t === 'mu') && normVert(p.r) === normVert(r));
+    }
+    function isOwnedBy(x, y, px, py) {
+      var key = keyOf(x, y);
+      return has(aux, key) && aux[key].owner === keyOf(px, py);
+    }
+    function hasAxisPort(x, y, vert) {
+      return vert ? (exitFor(x, y, 0) >= 0 || exitFor(x, y, 2) >= 0) : (exitFor(x, y, 1) >= 0 || exitFor(x, y, 3) >= 0);
+    }
+    function canPlaceFootprint(x, y, type, r, ignoreOwnerKey, blockedFn) {
+      var fp, ign = isInt(ignoreOwnerKey) ? ignoreOwnerKey : -1, k, c, cKey, sec, ep;
+      if (!has(shape.pieces, type)) { return false; }
+      fp = boardFootprint(x, y, type, r);
+      for (k = 0; k < fp.length; k++) {
+        c = fp[k];
+        if (!inside(c.x, c.y)) { return false; }
+        if (blockedFn && blockedFn(c.x, c.y)) { return false; }
+        cKey = keyOf(c.x, c.y);
+        sec = has(aux, cKey) ? aux[cKey] : null;
+        if (sec && sec.owner !== ign) { return false; }
+        if (c.x === x && c.y === y) { continue; }
+        ep = get(c.x, c.y);
+        if (!ep) { continue; }
+        if (sec && sec.owner === ign && ign >= 0) { continue; }
+        if (isMulti(ep) || shape.pieces[type].grand) { return false; }
+        if (!isAlignedStraight(ep, r)) { return false; }
+      }
+      return true;
+    }
     function pieceCost(p) {
       var def = p ? shape.pieces[p.t] : null;
       return def && isNum(def.budgetCost) ? def.budgetCost : 1;
@@ -283,35 +378,49 @@
       return isStation(p) && isInt(p.i) && p.i >= 0 ? (p.i % 4) : -1;
     }
     function stationZone(x, y) {
-      var p = get(x, y), tracks = [], dx;
+      var p = get(x, y), tracks = [], d, vert, fp;
       if (!isStation(p)) { return null; }
+      vert = normVert(p.r);
+      fp = boardFootprint(x, y, p.t, p.r);
       if (isGrandStation(p)) {
-        for (dx = -1; dx <= 1; dx++) { tracks.push({ x: x + dx, y: y - 1, track: 'upper' }); }
-        for (dx = -1; dx <= 1; dx++) { tracks.push({ x: x + dx, y: y + 1, track: 'lower' }); }
-        return { x: x, y: y, width: 3, grand: true, rows: [y - 1, y + 1], tracks: tracks };
+        if (vert) {
+          for (d = -1; d <= 1; d++) { tracks.push({ x: x - 1, y: y + d, track: 'left' }); }
+          for (d = -1; d <= 1; d++) { tracks.push({ x: x + 1, y: y + d, track: 'right' }); }
+          return { x: x, y: y, width: 1, height: 3, vertical: true, grand: true, cols: [x - 1, x + 1], tracks: tracks, footprint: fp };
+        }
+        for (d = -1; d <= 1; d++) { tracks.push({ x: x + d, y: y - 1, track: 'upper' }); }
+        for (d = -1; d <= 1; d++) { tracks.push({ x: x + d, y: y + 1, track: 'lower' }); }
+        return { x: x, y: y, width: 3, height: 1, vertical: false, grand: true, rows: [y - 1, y + 1], tracks: tracks, footprint: fp };
+      }
+      if (vert) {
+        return {
+          x: x, y: y, width: 1, height: 2, vertical: true, grand: false,
+          tracks: [{ x: x, y: y, track: 'main' }, { x: x, y: y + 1, track: 'main' }], footprint: fp
+        };
       }
       return {
-        x: x, y: y, width: 2, grand: false,
-        tracks: [{ x: x, y: y, track: 'main' }, { x: x + 1, y: y, track: 'main' }]
+        x: x, y: y, width: 2, height: 1, vertical: false, grand: false,
+        tracks: [{ x: x, y: y, track: 'main' }, { x: x + 1, y: y, track: 'main' }], footprint: fp
       };
     }
     function stationAtTrack(x, y) {
-      var p, sy, sx, rIdx, cIdx, dxs = [0, -1, 1], dys = [1, -1];
+      var p, sy, sx, rIdx, cIdx, dxs = [0, -1, 1], dys = [1, -1], cur;
       if (!inside(x, y)) { return null; }
-      p = get(x, y);
-      if (isStation(p)) {
+      cur = get(x, y);
+      if (isStation(cur)) {
         return {
-          x: x, y: y, key: keyOf(x, y), grand: isGrandStation(p), primary: true, stopCell: true,
-          track: isGrandStation(p) ? 'center' : 'main'
+          x: x, y: y, key: keyOf(x, y), grand: isGrandStation(cur), primary: true, stopCell: true,
+          track: isGrandStation(cur) ? 'center' : 'main'
         };
       }
+      // 가로 대형역(r%2===0): 위(y-1)·아래(y+1) 복선 선로 정차
       for (rIdx = 0; rIdx < dys.length; rIdx++) {
         sy = y + dys[rIdx];
         for (cIdx = 0; cIdx < dxs.length; cIdx++) {
           sx = x + dxs[cIdx];
           if (!inside(sx, sy)) { continue; }
           p = get(sx, sy);
-          if (isGrandStation(p)) {
+          if (isGrandStation(p) && !normVert(p.r)) {
             return {
               x: sx, y: sy, key: keyOf(sx, sy), grand: true, primary: false,
               stopCell: cIdx === 0, track: dys[rIdx] === 1 ? 'upper' : 'lower'
@@ -319,19 +428,45 @@
           }
         }
       }
+      // 세로 대형역(r%2===1): 좌(x-1)·우(x+1) 복선 선로 동시 정차
+      for (cIdx = 0; cIdx < dys.length; cIdx++) {
+        sx = x + dys[cIdx];
+        for (rIdx = 0; rIdx < dxs.length; rIdx++) {
+          sy = y + dxs[rIdx];
+          if (!inside(sx, sy)) { continue; }
+          p = get(sx, sy);
+          if (isGrandStation(p) && normVert(p.r)) {
+            return {
+              x: sx, y: sy, key: keyOf(sx, sy), grand: true, primary: false,
+              stopCell: rIdx === 0, track: dys[cIdx] === 1 ? 'left' : 'right'
+            };
+          }
+        }
+      }
+      // 가로 일반역(r%2===0): 우측 보조 칸 (x+1, y)
       if (inside(x - 1, y)) {
         p = get(x - 1, y);
-        if (p && p.t === 'station') {
+        if (p && p.t === 'station' && !normVert(p.r) && (!cur || isOwnedBy(x, y, x - 1, y) || hasAxisPort(x, y, false))) {
           return {
             x: x - 1, y: y, key: keyOf(x - 1, y), grand: false, primary: false,
             stopCell: !connected(x - 1, y, 1), track: 'main'
           };
         }
       }
+      // 세로 일반역(r%2===1): 하단 보조 칸 (x, y+1). 직교 선로(미션 112 등)는 오정차 방지
+      if (inside(x, y - 1)) {
+        p = get(x, y - 1);
+        if (p && p.t === 'station' && normVert(p.r) && (!cur || isOwnedBy(x, y, x, y - 1) || hasAxisPort(x, y, true))) {
+          return {
+            x: x, y: y - 1, key: keyOf(x, y - 1), grand: false, primary: false,
+            stopCell: !connected(x, y - 1, 2), track: 'main'
+          };
+        }
+      }
       return null;
     }
     function stationComponents(x, y, onJoined) {
-      var p = get(x, y), out = [], zone, k, t, cid;
+      var p = get(x, y), out = [], zone, k, t, cid, vert, nx, ny, dir;
       if (!isStation(p)) { return out; }
       refreshComponents(onJoined);
       zone = stationZone(x, y);
@@ -344,9 +479,15 @@
           cid = has(comp, keyOf(t.x, t.y)) ? comp[keyOf(t.x, t.y)] : -1;
           if (cid >= 0 && out.indexOf(cid) < 0) { out.push(cid); }
         }
-      } else if (inside(x + 1, y) && get(x + 1, y) && !connected(x, y, 1)) {
-        cid = has(comp, keyOf(x + 1, y)) ? comp[keyOf(x + 1, y)] : -1;
-        if (cid >= 0 && out.indexOf(cid) < 0) { out.push(cid); }
+      } else {
+        vert = normVert(p.r);
+        nx = vert ? x : x + 1;
+        ny = vert ? y + 1 : y;
+        dir = vert ? 2 : 1;
+        if (inside(nx, ny) && get(nx, ny) && !connected(x, y, dir) && (isOwnedBy(nx, ny, x, y) || hasAxisPort(nx, ny, vert))) {
+          cid = has(comp, keyOf(nx, ny)) ? comp[keyOf(nx, ny)] : -1;
+          if (cid >= 0 && out.indexOf(cid) < 0) { out.push(cid); }
+        }
       }
       return out;
     }
@@ -425,13 +566,30 @@
       return p;
     }
 
-    function bestRotation(x, y, type) {
-      var count = rotations(shape, type), best = 0, bestScore = -1, r, score;
+    function bestRotation(x, y, type, blockedFn) {
+      var count = rotations(shape, type), best = 0, bestScore = -1, bestValid = false, r, score, valid, p0, ign, k;
+      p0 = get(x, y);
+      ign = p0 && isMulti(p0) ? keyOf(x, y) : -1;
       function add(l) { score += (facing(x, y, l[0]) ? 1 : 0) + (facing(x, y, l[1]) ? 1 : 0); }
       for (r = 0; r < count; r++) {
         score = 0;
-        pieceLinks(shape, { t: type, r: r }).forEach(add);
-        if (score > bestScore) { best = r; bestScore = score; }
+        if (shape.pieces[type].grand) {
+          for (k = -1; k <= 1; k++) {
+            if (!normVert(r)) {
+              if (inside(x + k, y - 1) && get(x + k, y - 1)) { score++; }
+              if (inside(x + k, y + 1) && get(x + k, y + 1)) { score++; }
+            } else {
+              if (inside(x - 1, y + k) && get(x - 1, y + k)) { score++; }
+              if (inside(x + 1, y + k) && get(x + 1, y + k)) { score++; }
+            }
+          }
+        } else {
+          pieceLinks(shape, { t: type, r: r }).forEach(add);
+        }
+        valid = !isMulti(type) || canPlaceFootprint(x, y, type, r, ign, blockedFn);
+        if ((valid && !bestValid) || (valid === bestValid && score > bestScore)) {
+          best = r; bestScore = score; bestValid = valid;
+        }
       }
       return best;
     }
@@ -619,6 +777,7 @@
       var allowCross = opt ? isAllowed(opt, 'cross') : true;
       if (!inside(x, y)) { return -1; }
       if (blockedFn && blockedFn(x, y)) { return -1; }
+      if (has(aux, keyOf(x, y))) { return -1; }
       p = get(x, y);
       if (!p) { return 10; }
       if (x === goalX && y === goalY && exitFor(x, y, enterDir) >= 0) { return 5; }
@@ -802,11 +961,44 @@
       return { p: p, fx: fx };
     }
 
+    function dumpAux() {
+      var keys = [], out = [], k, key, e;
+      for (k in aux) { if (has(aux, k)) { keys.push(+k); } }
+      keys.sort(byNumber);
+      for (k = 0; k < keys.length; k++) {
+        key = keys[k]; e = aux[key];
+        out.push(keyX(key), keyY(key), keyX(e.owner), keyY(e.owner), e.owned ? 1 : 0);
+      }
+      return out;
+    }
+
+    function loadAux(list) {
+      var dropped, k, ax, ay, px, py, owned, ownerP, fp, hit, j;
+      if (!isArray(list)) { return 0; }
+      dropped = list.length % 5;
+      for (k = 0; k + 4 < list.length; k += 5) {
+        ax = list[k]; ay = list[k + 1]; px = list[k + 2]; py = list[k + 3]; owned = list[k + 4];
+        if (!inside(ax, ay) || !inside(px, py) || (ax === px && ay === py) || has(aux, keyOf(ax, ay))) {
+          dropped++; continue;
+        }
+        ownerP = get(px, py);
+        if (!isMulti(ownerP)) { dropped++; continue; }
+        fp = boardFootprint(px, py, ownerP.t, ownerP.r);
+        hit = false;
+        for (j = 0; j < fp.length; j++) {
+          if (fp[j].x === ax && fp[j].y === ay) { hit = true; break; }
+        }
+        if (!hit) { dropped++; continue; }
+        setAux(ax, ay, px, py, owned === 1 || owned === true);
+      }
+      return dropped;
+    }
+
     function reset(nw, nh) {
       w = nw || w; h = nh || h;
       board.w = w; board.h = h;
       grid = TrainGrid.create(w, h);
-      stationKeys = {}; fixedKeys = {}; legacyY = {};
+      stationKeys = {}; fixedKeys = {}; aux = {}; legacyY = {};
       comp = {}; compNext = 0; compDirty = true;
       markAllDirty();
     }
@@ -821,6 +1013,16 @@
     board.isFixed = isFixed;
     board.isStation = isStation;
     board.isGrandStation = isGrandStation;
+    board.isMulti = isMulti;
+    board.footprint = boardFootprint;
+    board.footprintOf = footprintOf;
+    board.auxAt = auxAt;
+    board.ownerOf = ownerOf;
+    board.setAux = setAux;
+    board.clearAux = clearAux;
+    board.auxCellsOf = auxCellsOf;
+    board.isAlignedStraight = isAlignedStraight;
+    board.canPlaceFootprint = canPlaceFootprint;
     board.pieceCost = pieceCost;
     board.stationTheme = stationTheme;
     board.stationZone = stationZone;
@@ -870,7 +1072,9 @@
     board.previewPath = previewPath;
     board.loadPieces = loadPieces;
     board.loadStations = loadStations;
+    board.loadAux = loadAux;
     board.dumpPiecesAndFixed = dumpPiecesAndFixed;
+    board.dumpAux = dumpAux;
     board.isLegacyY = function (x, y) { return has(legacyY, keyOf(x, y)); };
     board.reset = reset;
     board.pieceLinks = function (piece) { return pieceLinks(shape, piece); };
@@ -890,6 +1094,7 @@
     pointAt: pointAt,
     pieceLinks: pieceLinks,
     rotations: rotations,
+    footprint: footprint,
     samePiece: samePiece,
     sameCell: sameCell,
     sameLink: sameLink,

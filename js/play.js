@@ -34,6 +34,9 @@
   var MARK_HINT_MS = 3000, MARK_WAIT_MS = 1500;   // 판 위 표시(힌트 반짝임, 분기 예약)가 보이는 시간
   var MARK_WAIT_MIN_PX = 18;     // 예약 표시 지름 최소
   var MISSION_CLEAR_DELAY_MS = 900;   // 목표를 이루고 클리어 창이 뜨기까지(도착 연출을 볼 시간)
+  var EDU_RAIL_CAP = 50;              // 기차 학교 레일 보상 포함 보유 상한
+  var MISSION_FIRST_RAIL = 10;        // 미션 초회 클리어 레일 보상
+  var MISSION_REPEAT_RAIL = 5;        // 미션 재클리어 레일 보상
   var SWITCH_HIT_MIN_PX = 28;    // 분기 닿는 범위 = max(0.5z, 28)
   var RING_HIT_MIN_PX = 24;      // 끝점 자석 고리 닿는 반경 >= 24px (지름 >= 48px)
   var QUIET_MS = 450;            // 열린 직후 버튼을 막는다(첫 화면에서 누른 손가락의 뒤따르는 click이 버튼을 누르지 않게)
@@ -206,13 +209,21 @@
   }
 
   // ---- 개수(EDU) ----
+  function normalizePlayEdu(rawEdu) {
+    var edu = TrainQuiz.normalize(rawEdu);
+    if (rawEdu && rawEdu.v !== 1 && typeof rawEdu.rail === 'number' && isFinite(rawEdu.rail)) {
+      edu.rail = Math.max(0, Math.min(EDU_RAIL_CAP, Math.floor(rawEdu.rail)));
+    }
+    return edu;
+  }
+
   function budgetArg(edu) {
-    return { rail: edu.rail, obj: edu.obj, railMax: TrainQuiz.PACE.railMax, objMax: TrainQuiz.PACE.objMax };
+    return { rail: edu.rail, obj: edu.obj, railMax: Math.max(TrainQuiz.PACE.railMax, EDU_RAIL_CAP), objMax: TrainQuiz.PACE.objMax };
   }
 
   function showBudget() {
     var b = S.game.getBudget();
-    TrainHud.setState({ budget: b ? { rail: b.rail, obj: b.obj, railMax: TrainQuiz.PACE.railMax, objMax: TrainQuiz.PACE.objMax } : null });
+    TrainHud.setState({ budget: b ? { rail: b.rail, obj: b.obj, railMax: Math.max(TrainQuiz.PACE.railMax, EDU_RAIL_CAP), objMax: TrainQuiz.PACE.objMax } : null });
   }
 
   function onBudget(e) {      // logic의 남은 수가 바뀜: 표시와 저장본을 맞춘다
@@ -227,8 +238,12 @@
 
   // ---- 문제 창(EDU 4절) ----
   function onQuiz(ev) {
+    var prevRail = S.edu ? S.edu.rail : 0;
     if (ev.type === 'seen') { S.store.setMeta({ seen: { quiz: 1 } }); return; }
     S.edu = ev.edu;
+    if (prevRail > TrainQuiz.PACE.railMax && S.edu.rail === TrainQuiz.PACE.railMax) {
+      S.edu.rail = prevRail;
+    }
     if (ev.type === 'reward') { S.game.setBudget(budgetArg(S.edu)); }
     S.store.setMeta({ edu: S.edu }); S.eduDirty = false;
     wake();
@@ -744,11 +759,24 @@
   }
 
   function showMissionClear() {
-    var M = S.mis;
+    var M = S.mis, meta, misMap, firstClear, bonus, edu;
     if (!M || !S.opened) { return; }
+    meta = S.store ? S.store.meta() : {};
+    misMap = meta.mis || {};
+    firstClear = !misMap[M.m.id];
+    bonus = firstClear ? MISSION_FIRST_RAIL : MISSION_REPEAT_RAIL;
+    edu = normalizePlayEdu(meta.edu);
+    edu.rail = Math.min(EDU_RAIL_CAP, edu.rail + bonus);
+    S.edu = edu;
+    if (S.store) { S.store.setMeta({ edu: edu }); }
     TrainSound.play('win');
+    setTimeout(function () { if (S.opened) { TrainSound.play('supplyDrop'); } }, 280);
     TrainMissionUi.showClear({
-      mission: M.m, stars: TrainMissions.stars(M.m, { actions: M.actions, hints: M.hints }),
+      mission: M.m,
+      stars: TrainMissions.stars(M.m, { actions: M.actions, hints: M.hints }),
+      railBonus: bonus,
+      railTotal: edu.rail,
+      firstClear: firstClear,
       onSave: M.cb.onSave, onNext: M.cb.onNext, onRetry: M.cb.onRetry, onList: M.cb.onList
     });
   }
@@ -776,15 +804,20 @@
   }
 
   function startMission(cfg) {
-    var m = cfg.m, ex = { shape: 'square', w: m.w, h: m.h, t: 0 };
+    var m = cfg.m, ex = { shape: 'square', w: m.w, h: m.h, t: 0 }, planned;
     S.extra = ex;
     S.game = TrainLogic.createGame({ w: m.w, h: m.h, shape: 'square' });
     S.game.load(TrainMissions.buildBoard(m));
     S.riders = TrainRiders.create(S.game, { seed: Date.now() % SEED_MOD });
+    if (m.newStation && S.riders.setPlannedThemes) {
+      planned = {};
+      planned[m.newStation.x + ',' + m.newStation.y] = ((m.newStation.i || 0) % 4 + 4) % 4;
+      S.riders.setPlannedThemes(planned);
+    }
     S.riders.load(TrainMissions.riderState(m, S.game));
     if (S.riders.onDelivered) { S.riders.onDelivered(onRiderDelivered); }
     S.game.setBudget(null); S.game.takeEvents();
-    S.edu = TrainQuiz.normalize(S.store.meta().edu); S.eduDirty = false;
+    S.edu = normalizePlayEdu(S.store.meta().edu); S.eduDirty = false;
     S.mis = { m: m, cb: cfg, run: TrainMissions.start(m), started: false, seenVer: -1, actions: 0, hints: 0, cleared: false, timer: 0 };
     scene.game = S.game; scene.riders = S.riders; S.cellsVer = -1;
     S.fast = false; S.game.setSpeed(SPEED_SLOW);
@@ -797,7 +830,7 @@
       mission: true, missionId: m.id, missionAge: TrainMissions.ageOf(m.id),
       canErase: m.tools.erase !== false, pieces: pcs.slice(), piece: S.piece, tool: 'piece'
     });
-    TrainMissionUi.showGoals(m, S.mis.run.goals, document.body, missionHint);
+    TrainMissionUi.showGoals(m, S.mis.run.goals, document.body, missionHint, S.game);
   }
 
   function endMission() {
@@ -857,7 +890,7 @@
     S.riders = TrainRiders.create(S.game, { seed: Date.now() % SEED_MOD });
     if (!fresh) { S.riders.load(parts.riders); }
     if (S.riders.onDelivered) { S.riders.onDelivered(onRiderDelivered); }
-    S.edu = TrainQuiz.normalize(S.store.meta().edu); S.eduDirty = false;
+    S.edu = normalizePlayEdu(S.store.meta().edu); S.eduDirty = false;
     S.game.setBudget(budgetArg(S.edu)); S.game.takeEvents();
     scene.game = S.game; scene.riders = S.riders; S.cellsVer = -1;
     tr0 = parts.logic.tr[0];

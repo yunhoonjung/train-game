@@ -478,6 +478,7 @@
     var i, it, C = L.C, ts = TS();
     for (i = 0; i < items.length; i++) {
       it = items[i]; if (it.t !== 'station' && it.t !== 'grandStation') { continue; }
+      if (it.sub || it.aux || it.primary === false || it.occupiedBy) { continue; }
       if (ts && ts.drawObject) {
         objOpt.colorIndex = it.i || 0; objOpt.sway = 0; objOpt.phase = 0; objOpt.rot = it.r || 0;
         objOpt.themeIdx = it.i != null ? (it.i % 4) : null;
@@ -490,27 +491,27 @@
     }
   }
 
-  /* ---------- 터널: 기차 위에 덮는 언덕. 양쪽 입구가 있다(스프라이트 한 장을 가로/세로로 붙인다) ---------- */
+  /* ---------- 터널: 기차 위에 덮는 2칸 언덕. 양쪽 돌 아치 입구가 있다 ---------- */
   function tunnelSprite() {
-    return sprite('tunnel', 200, 200, function (c) {
+    return sprite('tunnel2', 360, 200, function (c) {
       var s = SPRITE_Z / 86, i, side;
       c.scale(s, s);
-      rr(c, -43 + 5, -39.5 + 7, 86, 79, 20); c.fillStyle = 'rgba(25,60,35,0.30)'; c.fill();
-      rr(c, -43, -39.5, 86, 79, 20); c.fillStyle = '#6f9a5a'; c.fill();
-      c.save(); rr(c, -43, -39.5, 86, 79, 20); c.clip();
-      c.fillStyle = rad(c, -22, -14, 70, [[0, '#c4ec96'], [0.55, '#8fcf72'], [1, '#5ba35a']]); c.fillRect(-60, -50, 120, 100);
-      c.fillStyle = 'rgba(40,90,50,0.25)'; c.fillRect(-60, 26, 120, 30);
-      c.restore();
-      ell(c, -8, -22, 9, 6, '#a9aeb3'); ell(c, -10, -24, 5, 3, '#d9dde0');
-      ell(c, 6, 16, 8, 5, '#a9aeb3'); ell(c, 4, 14, 4, 2.5, '#d9dde0');
-      for (i = 0; i < 2; i++) {                  // 양쪽 입구(석재 테두리와 어두운 구멍)
+      rr(c, -85 + 5, -40 + 7, 170, 80, 22); c.fillStyle = 'rgba(25,60,35,0.30)'; c.fill();
+      for (i = 0; i < 2; i++) {
         side = i ? -1 : 1; c.save(); c.scale(side, 1);
-        rr(c, 20, -28, 20, 56, 6); c.fillStyle = '#8a8574'; c.fill();
-        rr(c, 19, -29, 19, 55, 6); c.fillStyle = '#d3cdb9'; c.fill();
-        rr(c, 25, -21, 15, 42, 5); c.fillStyle = lin(c, 25, 0, 40, 0, [[0, '#14171c'], [1, '#3d434c']]); c.fill();
-        c.fillStyle = 'rgba(255,255,255,0.55)'; c.fillRect(22, -26, 14, 2);
+        rr(c, 58, -32, 26, 64, 7); c.fillStyle = '#8a8574'; c.fill();
+        rr(c, 56, -33, 25, 63, 7); c.fillStyle = '#d3cdb9'; c.fill();
+        rr(c, 66, -21, 16, 42, 6); c.fillStyle = lin(c, 66, 0, 82, 0, [[0, '#14171c'], [1, '#3d434c']]); c.fill();
+        c.fillStyle = 'rgba(255,255,255,0.55)'; c.fillRect(60, -30, 18, 2);
         c.restore();
       }
+      rr(c, -66, -40, 132, 80, 22); c.fillStyle = '#6f9a5a'; c.fill();
+      c.save(); rr(c, -66, -40, 132, 80, 22); c.clip();
+      c.fillStyle = rad(c, -24, -14, 92, [[0, '#c4ec96'], [0.55, '#8fcf72'], [1, '#5ba35a']]); c.fillRect(-75, -50, 150, 100);
+      c.fillStyle = 'rgba(40,90,50,0.25)'; c.fillRect(-75, 26, 150, 30);
+      c.restore();
+      ell(c, -22, -20, 8, 5, '#a9aeb3'); ell(c, -24, -22, 4.5, 2.8, '#d9dde0');
+      ell(c, 22, 16, 7, 4.5, '#a9aeb3'); ell(c, 20, 14, 3.8, 2.4, '#d9dde0');
     });
   }
   function drawTunnel(c, cxPx, cyPx, C, vertical) {
@@ -577,7 +578,7 @@
   var defaultCarOpt = { colorIndex: undefined, style: 'steam', bounce: 0, wheelPhase: 0 };
   var objOpt = { colorIndex: 0, sway: 0, phase: 0, rot: 0, themeIdx: null };
   var trackOpt = { noteIndex: 0, pulse: 0, switchState: 0, alpha: 1 };
-  var riderOpt = { destThemeIdx: null, phase: 0, lift: 0, scale: 1 };
+  var riderOpt = { destThemeIdx: null, phase: 0, lift: 0, scale: 1, bubbleSide: null };
 
   /* 차량 한 량. (x, y)는 중심 px, angle 라디안, z는 칸 크기 px. 그림자는 화면 기준 오른쪽 아래. */
   function drawVehicle(c, kind, x, y, angle, z, opt) {
@@ -688,6 +689,7 @@
   function drawStaticTrackCell(c, it, L, ts) {
     var C = L.C, px = L.ox + it.x * C, py = L.oy + it.y * C;
     if (it.t === 'grandStation') { return; }
+    if ((it.t === 'station') && (it.sub || it.aux || it.primary === false || it.occupiedBy)) { return; }
     var trType = it.t === 'mu' ? 'straight' : (it.t === 'station' ? 'straight' : it.t);
     trackOpt.noteIndex = 0; trackOpt.pulse = 0; trackOpt.switchState = 0; trackOpt.alpha = 1;
     ts.drawTrack(c, trType, it.r || 0, px, py, C, trackOpt);
@@ -779,14 +781,9 @@
   }
   /* ---------- 반응: 동적 오브젝트, 효과(fx), 말풍선(bubbles). 정적 캐시는 건드리지 않는다 ---------- */
   var FX_DROP_CELLS = 0.7, FX_FLY_CELLS = 1.2, FX_BUBBLE_UP = 1.0;   // 떨어지는 높이, 나는 거리, 말풍선 높이(칸)
-  var ICONS = {      // 그림 이름 -> [모양, 색, 크기(칸)]. 모양: c 원, e 가로 타원, l 잎, h 하트, r 네모. 없는 이름은 노란 원
-    leaf: ['l', '#58b85a', 0.14], apple: ['c', '#e5483a', 0.1], bird: ['e', '#5aa9e6', 0.13], fish: ['e', '#ff9a4a', 0.13],
-    duck: ['e', '#ffd44a', 0.15], hat: ['r', '#e5483a', 0.12], chick: ['c', '#ffe066', 0.12], rabbit: ['e', '#f3efe8', 0.17],
-    'rabbit-ears': ['e', '#f3efe8', 0.09], cat: ['c', '#9aa0a6', 0.14], heart: ['h', '#ff6b8f', 0.14], 'heart-smoke': ['h', '#ffb3cf', 0.18],
-    window: ['r', '#ffe27a', 0.14], smoke: ['c', '#f2f2f2', 0.12], lily: ['c', '#ffb3cf', 0.12], bell: ['c', '#ffc933', 0.1],
-    flag: ['r', '#4aa0e6', 0.12], lamp: ['c', '#fff2a8', 0.16]
-  };
-  var RIPPLE_COLOR = 'rgba(255,255,255,0.8)';
+  var PASTEL_SPARKS = ['#FFB3C6', '#FFE066', '#8CE6B8', '#8AD8FF', '#D4B3FF', '#FFC285'];
+  var ASSET_ICONS = { rabbit: 'rabbit', bear: 'bear', luggage: 'luggage', turtle: 'turtle', star: 'star', note: 'music', crate: 'crate' };
+  var RIPPLE_COLOR = 'rgba(255,255,255,0.85)';
   var xfRef = null;        // 이번 프레임의 xforms 배열(찾기용)
 
   function frac(v) { return v - Math.floor(v); }
@@ -860,6 +857,7 @@
         it = src.at(x, y);
         if (it) {
           if (it.t !== 'station' && it.t !== 'grandStation') { continue; }
+          if (it.sub || it.aux || it.primary === false || it.occupiedBy) { continue; }
           s = view.toScreen(x + 0.5, y + 0.5); px = s.x; py = s.y;
           xf = xfRef ? findXform('st' + x + ',' + y) : null;
           if (xf) { c.save(); applyXform(c, xf, px, py, z); }
@@ -931,30 +929,167 @@
     ell(c, x, y + r * 0.15, r * 0.72, r * 0.52, col);
     if (doubleNote) { ell(c, x + r * 1.3, y + r * 0.35, r * 0.72, r * 0.52, col); }
   }
-  function iconPath(c, shape, x, y, r) {
+  function drawRichHeart(c, x, y, r, soft) {
+    c.save();
     c.beginPath();
-    if (shape === 'e') { c.ellipse(x, y, r * 1.3, r * 0.8, 0, 0, TAU); }
-    else if (shape === 'l') { c.ellipse(x, y, r * 1.2, r * 0.6, 0.6, 0, TAU); }
-    else if (shape === 'r') { c.rect(x - r, y - r, r * 2, r * 1.6); }
-    else if (shape === 'h') {
-      c.moveTo(x, y + r * 0.9); c.bezierCurveTo(x - r * 1.6, y - r * 0.2, x - r * 0.8, y - r * 1.3, x, y - r * 0.4);
-      c.bezierCurveTo(x + r * 0.8, y - r * 1.3, x + r * 1.6, y - r * 0.2, x, y + r * 0.9);
-    } else { c.arc(x, y, r, 0, TAU); }
+    c.moveTo(x, y + r * 0.92);
+    c.bezierCurveTo(x - r * 1.55, y - r * 0.08, x - r * 0.85, y - r * 1.25, x, y - r * 0.36);
+    c.bezierCurveTo(x + r * 0.85, y - r * 1.25, x + r * 1.55, y - r * 0.08, x, y + r * 0.92);
+    c.closePath();
+    c.fillStyle = rad(c, x - r * 0.28, y - r * 0.38, r * 1.35,
+      soft ? [[0, '#FFE4EE'], [0.45, '#FF9FC2'], [1, '#F06A98']] : [[0, '#FF9FB5'], [0.45, '#FF5B84'], [1, '#D82E5C']]);
+    c.fill();
+    c.lineWidth = Math.max(1, r * 0.12);
+    c.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+    c.stroke();
+    ell(c, x - r * 0.36, y - r * 0.42, r * 0.22, r * 0.13, 'rgba(255, 255, 255, 0.75)');
+    c.restore();
+  }
+  function drawRichLeaf(c, x, y, r) {
+    c.save();
+    c.translate(x, y);
+    c.rotate(-0.45);
+    c.beginPath();
+    c.moveTo(-r * 1.05, 0);
+    c.quadraticCurveTo(0, -r * 0.82, r * 1.10, 0);
+    c.quadraticCurveTo(0, r * 0.82, -r * 1.05, 0);
+    c.closePath();
+    c.fillStyle = lin(c, -r, -r * 0.5, r, r * 0.5, [[0, '#B2ED7F'], [0.5, '#62C45B'], [1, '#3E9440']]);
+    c.fill();
+    c.strokeStyle = 'rgba(255, 255, 240, 0.65)';
+    c.lineWidth = Math.max(1, r * 0.12);
+    c.beginPath(); c.moveTo(-r * 0.85, 0); c.lineTo(r * 0.78, 0); c.stroke();
+    c.restore();
+  }
+  function drawRichFish(c, x, y, r) {
+    c.save();
+    c.translate(x, y);
+    // 꼬리 지느러미
+    c.beginPath();
+    c.moveTo(-r * 0.65, 0); c.lineTo(-r * 1.32, -r * 0.56); c.quadraticCurveTo(-r * 1.05, 0, -r * 1.32, r * 0.56);
+    c.closePath();
+    c.fillStyle = '#FF7E47'; c.fill();
+    // 등 지느러미
+    c.beginPath();
+    c.moveTo(-r * 0.15, -r * 0.50); c.quadraticCurveTo(r * 0.20, -r * 0.92, r * 0.36, -r * 0.45);
+    c.closePath();
+    c.fillStyle = '#FFB366'; c.fill();
+    // 통통한 몸통
+    ell(c, 0, 0, r * 0.92, r * 0.60, rad(c, r * 0.2, -r * 0.2, r * 1.0, [[0, '#FFD480'], [0.45, '#FF9642'], [1, '#E56724']]));
+    ell(c, r * 0.16, -r * 0.22, r * 0.42, r * 0.18, 'rgba(255, 255, 255, 0.48)');
+    circle(c, r * 0.45, -r * 0.12, r * 0.17, '#FFFFFF');
+    circle(c, r * 0.49, -r * 0.12, r * 0.09, '#2D3138');
+    c.restore();
+  }
+  function drawRichBird(c, x, y, r) {
+    c.save();
+    c.translate(x, y);
+    c.beginPath(); c.moveTo(-r * 0.72, 0); c.lineTo(-r * 1.30, -r * 0.34); c.lineTo(-r * 1.12, r * 0.22); c.closePath();
+    c.fillStyle = '#3B8AD9'; c.fill();
+    ell(c, 0, 0, r * 0.86, r * 0.62, rad(c, r * 0.15, -r * 0.2, r * 0.95, [[0, '#A5DCFF'], [0.55, '#59B0F2'], [1, '#2D7FCC']]));
+    ell(c, -r * 0.10, r * 0.08, r * 0.46, r * 0.28, '#90D2FF');
+    c.beginPath(); c.moveTo(r * 0.74, -r * 0.14); c.lineTo(r * 1.18, 0); c.lineTo(r * 0.74, r * 0.16); c.closePath();
+    c.fillStyle = '#FFB732'; c.fill();
+    circle(c, r * 0.42, -r * 0.18, r * 0.11, '#263238');
+    c.restore();
+  }
+  function drawRichBell(c, x, y, r) {
+    c.save();
+    c.translate(x, y);
+    circle(c, 0, r * 0.72, r * 0.24, '#D98A1A');
+    c.beginPath();
+    c.moveTo(-r * 0.62, -r * 0.10);
+    c.quadraticCurveTo(-r * 0.56, -r * 0.86, 0, -r * 0.86);
+    c.quadraticCurveTo(r * 0.56, -r * 0.86, r * 0.62, -r * 0.10);
+    c.quadraticCurveTo(r * 0.78, r * 0.36, r * 0.86, r * 0.58);
+    c.lineTo(-r * 0.86, r * 0.58);
+    c.quadraticCurveTo(-r * 0.78, r * 0.36, -r * 0.62, -r * 0.10);
+    c.closePath();
+    c.fillStyle = lin(c, -r * 0.6, -r * 0.7, r * 0.6, r * 0.5, [[0, '#FFF3B0'], [0.45, '#FFD04D'], [1, '#DC9116']]);
+    c.fill();
+    c.strokeStyle = '#B56E0C'; c.lineWidth = Math.max(1, r * 0.10); c.stroke();
+    ell(c, -r * 0.22, -r * 0.32, r * 0.14, r * 0.28, 'rgba(255, 255, 255, 0.65)');
+    c.restore();
+  }
+  function drawRichCloudPuff(c, x, y, r, col) {
+    var base = col || '#FFFFFF', shade = col ? 'rgba(220, 230, 240, 0.85)' : '#E4EBF2';
+    circle(c, x + r * 0.06, y + r * 0.18, r * 0.66, shade);
+    circle(c, x - r * 0.44, y + r * 0.14, r * 0.56, base);
+    circle(c, x + r * 0.46, y + r * 0.10, r * 0.54, base);
+    circle(c, x, y - r * 0.10, r * 0.72, base);
   }
   function drawIcon(c, name, x, y, z, scale, alpha) {
-    var d = ICONS[name] || ['c', '#ffd44a', 0.12];
-    c.globalAlpha = alpha; c.fillStyle = d[1];
-    iconPath(c, d[0], x, y, d[2] * z * scale); c.fill();
-    c.globalAlpha = 1;
+    var ts = TS(), assetKey = ASSET_ICONS[name], img = assetKey && ts && ts.getAsset ? ts.getAsset(assetKey) : null;
+    var r = z * 0.16 * (scale || 1), i, a;
+    c.save();
+    c.globalAlpha *= (alpha != null ? alpha : 1);
+    if (img) {
+      var sz = z * 0.29 * (scale || 1);
+      ell(c, x + sz * 0.05, y + sz * 0.36, sz * 0.36, sz * 0.12, 'rgba(30, 48, 34, 0.16)');
+      c.drawImage(img, x - sz * 0.5, y - sz * 0.5, sz, sz);
+      c.restore();
+      return;
+    }
+    if (name === 'heart' || name === 'heart-smoke') { drawRichHeart(c, x, y, r * 0.96, name === 'heart-smoke'); }
+    else if (name === 'leaf') { drawRichLeaf(c, x, y, r * 0.95); }
+    else if (name === 'fish') { drawRichFish(c, x, y, r * 0.92); }
+    else if (name === 'bird') { drawRichBird(c, x, y, r * 0.92); }
+    else if (name === 'bell') { drawRichBell(c, x, y, r * 0.95); }
+    else if (name === 'smoke') { drawRichCloudPuff(c, x, y, r * 0.95); }
+    else if (name === 'note') { drawFloatingNote(c, x - r * 0.25, y + r * 0.35, r * 0.55, '#6C8EF5', false); }
+    else if (name === 'star') {
+      drawStar(c, x, y, r * 1.05, '#FFD54F');
+      drawStar(c, x, y, r * 0.52, '#FFF9C4');
+    } else if (name === 'apple') {
+      circle(c, x, y + r * 0.08, r * 0.72, rad(c, x - r * 0.2, y - r * 0.2, r * 0.85, [[0, '#FF8A7A'], [0.5, '#E53935'], [1, '#B71C1C']]));
+      c.strokeStyle = '#6D4C41'; c.lineWidth = Math.max(1.2, r * 0.16);
+      c.beginPath(); c.moveTo(x, y - r * 0.54); c.lineTo(x + r * 0.12, y - r * 0.92); c.stroke();
+      ell(c, x + r * 0.32, y - r * 0.74, r * 0.30, r * 0.16, '#66BB6A');
+    } else if (name === 'lily') {
+      circle(c, x, y + r * 0.10, r * 0.82, '#58B85A');
+      for (i = 0; i < 5; i++) {
+        a = -Math.PI * 0.5 + i * TAU / 5;
+        ell(c, x + Math.cos(a) * r * 0.38, y + Math.sin(a) * r * 0.38, r * 0.34, r * 0.22, '#FFB8D2');
+      }
+      circle(c, x, y, r * 0.24, '#FFE066');
+    } else if (name === 'window' || name === 'lamp') {
+      circle(c, x, y, r * 1.25, rad(c, x, y, r * 1.25, [[0, 'rgba(255, 244, 168, 0.92)'], [0.55, 'rgba(255, 224, 102, 0.48)'], [1, 'rgba(255, 224, 102, 0)']]));
+      drawStar(c, x, y, r * 0.72, '#FFFDF0');
+    } else if (name === 'duck' || name === 'chick') {
+      circle(c, x, y, r * 0.76, rad(c, x - r * 0.2, y - r * 0.2, r * 0.85, [[0, '#FFF59D'], [0.5, '#FFD54F'], [1, '#F9A825']]));
+      c.beginPath(); c.moveTo(x + r * 0.65, y - r * 0.1); c.lineTo(x + r * 1.05, y + r * 0.08); c.lineTo(x + r * 0.65, y + r * 0.24); c.closePath();
+      c.fillStyle = '#FF7043'; c.fill();
+      circle(c, x + r * 0.32, y - r * 0.18, r * 0.12, '#263238');
+    } else if (name === 'cat') {
+      circle(c, x, y + r * 0.1, r * 0.68, '#B0BEC5');
+      c.beginPath(); c.moveTo(x - r * 0.56, y - r * 0.2); c.lineTo(x - r * 0.66, y - r * 0.82); c.lineTo(x - r * 0.12, y - r * 0.50); c.closePath(); c.fill();
+      c.beginPath(); c.moveTo(x + r * 0.56, y - r * 0.2); c.lineTo(x + r * 0.66, y - r * 0.82); c.lineTo(x + r * 0.12, y - r * 0.50); c.closePath(); c.fill();
+      circle(c, x - r * 0.24, y + r * 0.02, r * 0.10, '#263238');
+      circle(c, x + r * 0.24, y + r * 0.02, r * 0.10, '#263238');
+    } else if (name === 'flag') {
+      c.strokeStyle = '#8D6E63'; c.lineWidth = Math.max(1.4, r * 0.18); c.lineCap = 'round';
+      c.beginPath(); c.moveTo(x - r * 0.48, y + r * 0.86); c.lineTo(x - r * 0.48, y - r * 0.82); c.stroke();
+      c.beginPath(); c.moveTo(x - r * 0.44, y - r * 0.78); c.quadraticCurveTo(x + r * 0.15, y - r * 0.95, x + r * 0.78, y - r * 0.42);
+      c.quadraticCurveTo(x + r * 0.15, y + r * 0.08, x - r * 0.44, y - r * 0.08); c.closePath();
+      c.fillStyle = '#42A5F5'; c.fill();
+    } else {
+      drawRichCloudPuff(c, x, y, r * 0.9, '#FFE8A3');
+      drawStar(c, x, y, r * 0.55, '#FFFDF5');
+    }
+    c.restore();
   }
   function drawOneFx(c, f, sx, sy, z) {
-    var n = Math.min(f.n || 1, 6), p = f.p, i, r, ox, oy, a, q = 1 - p, ang, dist, col;
+    var n = Math.min(f.n || 1, 6), p = f.p, i, r, ox, oy, a, q = 1 - p, ang, dist, col, rot;
     if (f.fx === 'pulse') { return; }
     if (f.fx === 'ripple') {
-      c.strokeStyle = RIPPLE_COLOR; c.lineWidth = Math.max(1, z * 0.02);
+      c.lineCap = 'round';
       for (i = 0; i < n; i++) {
-        r = frac(p + i / n) * z * 0.35; c.globalAlpha = 1 - frac(p + i / n);
-        c.beginPath(); c.ellipse(sx, sy, r * 1.4, r * 0.8, 0, 0, TAU); c.stroke();
+        var rp = frac(p + i / n);
+        r = rp * z * 0.38;
+        c.globalAlpha = (1 - rp) * 0.85;
+        c.strokeStyle = i % 2 ? 'rgba(176, 236, 255, 0.9)' : RIPPLE_COLOR;
+        c.lineWidth = Math.max(1.2, z * 0.022 * (1 - rp * 0.4));
+        c.beginPath(); c.ellipse(sx, sy, r * 1.42, r * 0.82, 0, 0, TAU); c.stroke();
       }
       c.globalAlpha = 1; return;
     }
@@ -966,8 +1101,10 @@
         dist = (0.14 + p * 0.42) * z;
         ox = Math.cos(ang) * dist;
         oy = Math.sin(ang) * dist - Math.sin(Math.PI * p) * 0.14 * z;
-        r = z * (0.095 - 0.045 * p);
-        drawStar(c, sx + ox, sy + oy, r, i % 2 ? '#fff3a8' : '#ffca28');
+        r = z * (0.095 - 0.042 * p);
+        col = PASTEL_SPARKS[i % PASTEL_SPARKS.length];
+        if (i % 3 === 2) { circle(c, sx + ox, sy + oy, r * 0.56, col); }
+        else { drawStar(c, sx + ox, sy + oy, r, col); }
       }
       c.globalAlpha = 1; return;
     }
@@ -983,13 +1120,30 @@
       c.globalAlpha = 1; return;
     }
     for (i = 0; i < n; i++) {
-      ox = (frac(f.seed * (i + 3) * 7.13) - 0.5) * z * 0.5; oy = 0; a = 1;
-      if (f.fx === 'drop') { oy = -FX_DROP_CELLS * z * q * q - z * 0.1 + p * z * 0.5; a = p > 0.8 ? (1 - p) * 5 : 1; ox += Math.sin(p * 9 + i) * z * 0.05; }
-      else if (f.fx === 'fly') { ox = (p - 0.5) * FX_FLY_CELLS * z * (i % 2 ? -1 : 1); oy = -z * (0.5 + 0.5 * Math.sin(Math.PI * p)); }
-      else if (f.fx === 'puff') { oy = -z * (0.4 + p * 0.8); ox += Math.sin(p * 5 + i) * z * 0.06; a = (1 - p) * 0.9; }
-      else if (f.fx === 'peek') { oy = -z * 0.35 * Math.sin(Math.PI * p) - z * 0.1; a = 1; }
-      else if (f.fx === 'glow') { ox = 0; oy = -z * 0.4; a = Math.sin(Math.PI * p); }
-      drawIcon(c, f.img, sx + ox, sy + oy, z, f.fx === 'puff' ? 1 + p : 1, Math.max(0, Math.min(1, a)));
+      ox = (frac(f.seed * (i + 3) * 7.13) - 0.5) * z * 0.5; oy = 0; a = 1; rot = 0;
+      if (f.fx === 'drop') {
+        oy = -FX_DROP_CELLS * z * q * q - z * 0.1 + p * z * 0.5;
+        a = p > 0.8 ? (1 - p) * 5 : 1;
+        ox += Math.sin(p * 8 + i) * z * 0.08;
+        rot = Math.sin(p * 7 + i * 1.4) * 0.42;
+      } else if (f.fx === 'fly') {
+        ox = (p - 0.5) * FX_FLY_CELLS * z * (i % 2 ? -1 : 1);
+        oy = -z * (0.45 + 0.55 * Math.sin(Math.PI * p));
+        rot = (i % 2 ? -1 : 1) * (0.5 - p) * 0.5;
+      } else if (f.fx === 'puff') {
+        oy = -z * (0.38 + p * 0.84);
+        ox += Math.sin(p * 5 + i) * z * 0.08;
+        a = (1 - p) * 0.92;
+      } else if (f.fx === 'peek') {
+        oy = -z * 0.35 * Math.sin(Math.PI * p) - z * 0.1;
+      } else if (f.fx === 'glow') {
+        ox = 0; oy = -z * 0.38; a = Math.sin(Math.PI * p);
+      }
+      c.save();
+      c.translate(sx + ox, sy + oy);
+      if (rot) { c.rotate(rot); }
+      drawIcon(c, f.img, 0, 0, z, f.fx === 'puff' ? 0.8 + p * 0.5 : 1, Math.max(0, Math.min(1, a)));
+      c.restore();
     }
   }
   function drawFx(c, fxs, view, z) {
@@ -997,26 +1151,65 @@
     if (!fxs) { return; }
     for (i = 0; i < fxs.length; i++) { f = fxs[i]; s = view.toScreen(f.x, f.y); drawOneFx(c, f, s.x, s.y, z); }
   }
+  function drawBubbleCloud(c, x, y, w, h, alpha) {
+    var rx = w * 0.5, ry = h * 0.5;
+    c.save();
+    c.globalAlpha = alpha;
+    // 부드러운 구름 그림자
+    c.fillStyle = 'rgba(28, 52, 34, 0.16)';
+    ell(c, x + 1.5, y + 2.8, rx * 1.02, ry * 0.86, 'rgba(28, 52, 34, 0.16)');
+    circle(c, x - rx * 0.42 + 1.5, y + 2.5, ry * 0.62, 'rgba(28, 52, 34, 0.14)');
+    circle(c, x + rx * 0.42 + 1.5, y + 2.5, ry * 0.62, 'rgba(28, 52, 34, 0.14)');
+    circle(c, x + 1.5, y - ry * 0.24 + 2.5, ry * 0.72, 'rgba(28, 52, 34, 0.14)');
+
+    // 바깥 파스텔 테두리 구름 실루엣
+    var rim = '#E5D3B3';
+    circle(c, x - rx * 0.45, y + ry * 0.06, ry * 0.66, rim);
+    circle(c, x + rx * 0.45, y + ry * 0.06, ry * 0.66, rim);
+    circle(c, x - rx * 0.20, y - ry * 0.30, ry * 0.68, rim);
+    circle(c, x + rx * 0.22, y - ry * 0.26, ry * 0.66, rim);
+    ell(c, x, y + ry * 0.12, rx * 0.92, ry * 0.74, rim);
+
+    // 푹신한 크림 구름 본체
+    var fill = '#FFFDF7';
+    circle(c, x - rx * 0.45, y + ry * 0.06, ry * 0.60, fill);
+    circle(c, x + rx * 0.45, y + ry * 0.06, ry * 0.60, fill);
+    circle(c, x - rx * 0.20, y - ry * 0.30, ry * 0.62, fill);
+    circle(c, x + rx * 0.22, y - ry * 0.26, ry * 0.60, fill);
+    ell(c, x, y + ry * 0.12, rx * 0.86, ry * 0.68, fill);
+
+    // 말풍선 아래 동글동글 구름 꼬리 방울 2개
+    circle(c, x - rx * 0.08, y + ry * 0.96, ry * 0.21, rim);
+    circle(c, x - rx * 0.08, y + ry * 0.96, ry * 0.16, fill);
+    circle(c, x - rx * 0.20, y + ry * 1.28, ry * 0.12, rim);
+    circle(c, x - rx * 0.20, y + ry * 1.28, ry * 0.09, fill);
+    c.restore();
+  }
   function drawBubbles(c, bs, view, z) {
     var i, b, s, w, h, x, y;
     if (!bs) { return; }
     for (i = 0; i < bs.length; i++) {
       b = bs[i]; s = view.toScreen(b.x, b.y);
-      w = z * 0.5 * b.scale; h = z * 0.42 * b.scale; x = s.x; y = s.y - z * FX_BUBBLE_UP;
-      c.globalAlpha = b.alpha;
-      rr(c, x - w / 2, y - h / 2, w, h, h * 0.35); c.fillStyle = '#ffffff'; c.fill();
-      c.beginPath(); c.moveTo(x - w * 0.1, y + h / 2 - 1); c.lineTo(x, y + h / 2 + h * 0.3); c.lineTo(x + w * 0.1, y + h / 2 - 1); c.fill();
-      drawIcon(c, b.img, x, y, z, b.scale * 1.1, b.alpha);
-      c.globalAlpha = 1;
+      w = z * 0.56 * b.scale; h = z * 0.44 * b.scale; x = s.x; y = s.y - z * FX_BUBBLE_UP;
+      drawBubbleCloud(c, x, y, w, h, b.alpha);
+      drawIcon(c, b.img, x, y, z, b.scale * 1.08, b.alpha);
     }
   }
 
-  /* ---------- 분기(+ 교차 3상태): 레일, 손잡이, 화살표를 매 프레임 따로 그린다 (SPEC 8-2) ----------
+  /* ---------- 분기(+ 교차 3상태): 레일, 원목 스위치 버튼, 민트 발광 가이드 & 둥근 흰 쉐브론을 매 프레임 그린다 (SPEC 8-2) ----------
      자갈과 침목은 정적 층에 이미 있다. 여기서는 레일만 그리므로 분기가 바뀌어도 정적 층은 건드리지 않는다.
      상태가 바뀐 것은 switchAt의 state를 이전 프레임과 비교해 알아챈다(switch 이벤트를 따로 받지 않는다). */
-  var RAIL_OPEN = [[10.5, 'rgba(255,214,64,0.5)', 0, 0], [6.4, 'rgba(0,0,0,0.32)', 1.8, 2.4], [6.0, '#4f5b67', 0, 0], [4.0, '#bcc8d1', -0.7, -0.8], [1.5, '#f6fbff', -1.1, -1.3]];
+  var RAIL_OPEN = [
+    [16.0, 'rgba(56,224,160,0.34)', 0, 0],
+    [9.5, 'rgba(34,197,118,0.78)', 0, 0],
+    [6.4, 'rgba(0,0,0,0.28)', 1.6, 2.2],
+    [6.0, '#4f5b67', 0, 0],
+    [4.0, '#bcc8d1', -0.7, -0.8],
+    [1.5, '#f6fbff', -1.1, -1.3]
+  ];
   var RAIL_DIM = [[6.0, '#6f7780', 0, 0], [4.0, '#a3acb4', -0.7, -0.8]];   // [굵기(차량 단위), 색, 옮김x, 옮김y]
-  var ARROW_STRAIGHT_FRAC = 0.27, ARROW_CURVE_FRAC = 0.5, ARROW_CROSS = 0.26, ARROW_CROSS_MIN = 16;   // 화살표 길 위 위치(0 = 칸 가장자리), 크기. 곧은 길은 가운데 손잡이를 피해 가장자리 쪽
+  var ARROW_STRAIGHT_A = 0.20, ARROW_STRAIGHT_B = 0.80, ARROW_CURVE_FRAC = 0.50;
+  var CHEVRON_CROSS = 0.16, CHEVRON_MIN = 11;
   var polyCache = {};
   var swPt = { x: 0, y: 0, tx: 1, ty: 0 };          // ptOn 결과(재사용)
   var swRec = {}, swRecGame = null;                 // 칸별 {s: 마지막으로 본 상태, from: 그 전 상태, t0: 바뀐 시각(ms)}
@@ -1062,27 +1255,50 @@
     if (pass === 1 && open > 0) { c.globalAlpha = open; railRun(c, poly, cx, cy, C, 0, 1, RAIL_OPEN); }
     c.globalAlpha = 1;
   }
-  /* 노란 입체 화살표: 가운데 (x,y), 방향 (tx,ty), 길이 len px. 검정 테두리, 오른쪽 아래 그림자, 왼쪽 위 밝은 면 */
-  function drawArrow(c, x, y, tx, ty, len, alpha) {
-    var sh = len * 0.05, w = len * 0.5;
-    c.save(); c.translate(x, y); c.transform(tx, ty, -ty, tx, 0, 0); c.globalAlpha = alpha;
-    c.lineJoin = 'round'; c.lineWidth = Math.max(2, len * 0.09);
-    arrowPath(c, len, w, sh, sh); c.fillStyle = 'rgba(0,0,0,0.3)'; c.fill();
-    arrowPath(c, len, w, 0, 0); c.fillStyle = '#ffd23f'; c.fill(); c.strokeStyle = '#111'; c.stroke();
-    arrowPath(c, len * 0.6, w * 0.55, -len * 0.06, -len * 0.05); c.fillStyle = 'rgba(255,248,190,0.6)'; c.fill();
+  /* 큼직하고 둥근 흰색 방향 쉐브론(›): 에메랄드 발광 후광 + 굵은 둥근 흰색 꺾쇠 */
+  function drawSwitchChevron(c, x, y, tx, ty, size, alpha) {
+    var h = size * 0.56, b = size * 0.36;
+    c.save();
+    c.translate(x, y);
+    c.transform(tx, ty, -ty, tx, 0, 0);
+    c.globalAlpha *= alpha;
+    c.lineCap = 'round';
+    c.lineJoin = 'round';
+
+    // 부드러운 민트/에메랄드 발광 후광 (검정 테두리 없음)
+    c.beginPath();
+    c.moveTo(-b, -h); c.lineTo(b * 1.15, 0); c.lineTo(-b, h);
+    c.strokeStyle = 'rgba(18, 128, 76, 0.72)';
+    c.lineWidth = Math.max(4.5, size * 0.44);
+    c.stroke();
+
+    // 큼직하고 선명한 흰색 둥근 쉐브론(›)
+    c.beginPath();
+    c.moveTo(-b, -h); c.lineTo(b * 1.15, 0); c.lineTo(-b, h);
+    c.strokeStyle = '#FFFFFF';
+    c.lineWidth = Math.max(2.4, size * 0.24);
+    c.stroke();
     c.restore();
   }
-  function arrowPath(c, len, w, dx, dy) {
-    var h = len / 2, neck = h * 0.1, sw = w * 0.2;
+  function drawSwGuideCurve(c, poly, cx, cy, C, alpha) {
+    var m, f, k = C / VEHICLE_UNIT;
+    c.save();
+    c.globalAlpha *= alpha;
+    c.lineCap = 'round'; c.lineJoin = 'round';
     c.beginPath();
-    c.moveTo(-h + dx, -sw + dy); c.lineTo(neck + dx, -sw + dy); c.lineTo(neck + dx, -w / 2 + dy); c.lineTo(h + dx, dy);
-    c.lineTo(neck + dx, w / 2 + dy); c.lineTo(neck + dx, sw + dy); c.lineTo(-h + dx, sw + dy); c.closePath();
+    for (m = 0; m <= 10; m++) {
+      f = m / 10; ptOn(poly, f, 0, cx, cy, C);
+      if (m) { c.lineTo(swPt.x, swPt.y); } else { c.moveTo(swPt.x, swPt.y); }
+    }
+    c.lineWidth = 18 * k; c.strokeStyle = 'rgba(56, 224, 160, 0.30)'; c.stroke();
+    c.lineWidth = 9 * k; c.strokeStyle = 'rgba(34, 197, 118, 0.76)'; c.stroke();
+    c.restore();
   }
-  function drawKnob(c, x, y, R) {                   // 눌러서 바꾸는 둥근 손잡이: 파란 단추, 흰 테
-    circle(c, x + R * 0.14, y + R * 0.2, R, 'rgba(0,0,0,0.3)');
-    circle(c, x, y, R, '#4a7fe8');
-    c.beginPath(); c.arc(x, y, R * 0.88, 0, TAU); c.lineWidth = Math.max(1.5, R * 0.18); c.strokeStyle = '#fff'; c.stroke();
-    circle(c, x - R * 0.28, y - R * 0.3, R * 0.3, 'rgba(255,255,255,0.45)');
+  function drawKnob(c, x, y, R) {                   // 깔끔한 원목 스위치 버튼
+    circle(c, x + R * 0.14, y + R * 0.22, R * 1.04, 'rgba(28, 44, 30, 0.30)');
+    circle(c, x, y, R * 1.02, '#7D5128');
+    circle(c, x, y, R * 0.88, rad(c, x - R * 0.28, y - R * 0.30, R * 1.15, [[0, '#F7E2BC'], [0.6, '#DFB377'], [1, '#B37D42']]));
+    c.beginPath(); c.arc(x, y, R * 0.86, 0, TAU); c.lineWidth = Math.max(1.2, R * 0.14); c.strokeStyle = 'rgba(255, 250, 238, 0.80)'; c.stroke();
   }
   function swRecord(it, state, tMs) {               // 칸별 상태 기록. 처음 보는 칸은 애니메이션 없이 시작
     var key = it.y * 100000 + it.x, rec = swRec[key];
@@ -1092,30 +1308,41 @@
   }
   // 상태 s의 길이 지금 얼마나 열렸나(0~1). 바뀌는 중에는 새 상태는 열리고 옛 상태는 닫힌다
   function openOf(rec, s, ease) { return rec.s === s ? ease : (rec.from === s ? 1 - ease : 0); }
-  /* + 분기: 3상태의 길 6개를 모두 그리되 지금 열린 길만 밝게. 열린 길 위에 노란 화살표, 가운데에 손잡이 */
+  function drawActiveChevrons(c, links, cx, cy, C, len, pop, alpha) {
+    var j, pl, straight, n;
+    for (j = 0; j < links.length; j++) {
+      linkEnds(links[j]); pl = polyOf(lkA, lkB);
+      straight = (lkA + 2) % 4 === lkB;
+      if (straight) {
+        ptOn(pl, ARROW_STRAIGHT_A, 0, cx, cy, C);
+        n = Math.sqrt(swPt.tx * swPt.tx + swPt.ty * swPt.ty) || 1;
+        drawSwitchChevron(c, swPt.x, swPt.y, -swPt.tx / n, -swPt.ty / n, len * pop * 0.88, alpha);
+        ptOn(pl, ARROW_STRAIGHT_B, 0, cx, cy, C);
+        n = Math.sqrt(swPt.tx * swPt.tx + swPt.ty * swPt.ty) || 1;
+        drawSwitchChevron(c, swPt.x, swPt.y, swPt.tx / n, swPt.ty / n, len * pop * 0.88, alpha);
+      } else {
+        ptOn(pl, ARROW_CURVE_FRAC, 0, cx, cy, C);
+        n = Math.sqrt(swPt.tx * swPt.tx + swPt.ty * swPt.ty) || 1;
+        drawSwitchChevron(c, swPt.x, swPt.y, swPt.tx / n, swPt.ty / n, len * pop, alpha);
+      }
+    }
+  }
+  /* + 분기: 3상태 중 지금 열린 길 위에 민트/에메랄드 발광 가이드와 둥근 흰 쉐브론, 가운데 원목 스위치 버튼 */
   function drawCross(c, def, it, rec, ease, pop, blink, cx, cy, C) {
-    var s, j, links, pass, pl, f, len = Math.max(ARROW_CROSS * C, ARROW_CROSS_MIN), n, straight;
+    var s, j, links, pass, len = Math.max(CHEVRON_CROSS * C, CHEVRON_MIN);
     for (pass = 0; pass < 2; pass++) {
       for (s = 0; s < def.states.length; s++) {
         links = def.states[s];
         for (j = 0; j < links.length; j++) { linkEnds(links[j]); drawSwLink(c, polyOf(lkA, lkB), cx, cy, C, openOf(rec, s, ease), pass); }
       }
     }
-    drawKnob(c, cx, cy, Math.max(SW_KNOB_R * C, SW_KNOB_MIN) * pop);
-    links = def.states[rec.s];
-    for (j = 0; j < links.length; j++) {
-      linkEnds(links[j]); pl = polyOf(lkA, lkB);
-      straight = (lkA + 2) % 4 === lkB;
-      f = straight ? ARROW_STRAIGHT_FRAC : ARROW_CURVE_FRAC;
-      ptOn(pl, f, 0, cx, cy, C);
-      n = Math.sqrt(swPt.tx * swPt.tx + swPt.ty * swPt.ty) || 1;
-      drawArrow(c, swPt.x, swPt.y, swPt.tx / n, swPt.ty / n, len * pop * (straight ? 0.8 : 1), blink ? 0.35 : 1);
-    }
+    drawKnob(c, cx, cy, Math.max(SW_KNOB_R * C * 0.85, SW_KNOB_MIN) * pop);
+    drawActiveChevrons(c, def.states[rec.s], cx, cy, C, len, pop, blink ? 0.38 : 0.96);
   }
   /* 화면 안의 분기를 모두 그린다. 반환: 전환 중이거나 예약 대기 중이면 true(다음 프레임이 필요) */
   function drawSwitches(c, game, src, view, z, tMs) {
     var list = src.sws, i, it, info, rec, s, p, ease, pop, blink, need = false, def, cx, cy, pieces = root.TrainLogic.SHAPES.square.pieces, ts = TS();
-    var j, links, pl, straight, f, len, n;
+    var j, links, len;
     if (swRecGame !== game) { swRec = {}; swRecGame = game; }
     if (!list) { return false; }
     for (i = 0; i < list.length; i++) {
@@ -1132,15 +1359,14 @@
         trackOpt.noteIndex = 0; trackOpt.pulse = p < 1 ? Math.sin(Math.PI * p) : 0; trackOpt.switchState = rec.s; trackOpt.alpha = 1;
         ts.drawTrack(c, 'switch', it.r || 0, cx - z * 0.5, cy - z * 0.5, z, trackOpt);
         links = def.states[rec.s];
-        len = Math.max(ARROW_CROSS * z, ARROW_CROSS_MIN);
-        for (j = 0; j < links.length; j++) {
-          linkEnds(links[j]); pl = polyOf(lkA, lkB);
-          straight = (lkA + 2) % 4 === lkB;
-          f = straight ? ARROW_STRAIGHT_FRAC : ARROW_CURVE_FRAC;
-          ptOn(pl, f, 0, cx, cy, z);
-          n = Math.sqrt(swPt.tx * swPt.tx + swPt.ty * swPt.ty) || 1;
-          drawArrow(c, swPt.x, swPt.y, swPt.tx / n, swPt.ty / n, len * pop * (straight ? 0.8 : 1), blink ? 0.35 : 1);
+        if (p < 1 || info.pending) {
+          for (j = 0; j < links.length; j++) {
+            linkEnds(links[j]);
+            drawSwGuideCurve(c, polyOf(lkA, lkB), cx, cy, z, blink ? 0.35 : 0.72);
+          }
         }
+        len = Math.max(CHEVRON_CROSS * z, CHEVRON_MIN);
+        drawActiveChevrons(c, links, cx, cy, z, len, pop, blink ? 0.38 : 0.96);
       } else {
         drawCross(c, def, it, rec, ease, pop, blink, cx, cy, z);
       }
@@ -1158,9 +1384,9 @@
       dx = Math.abs(x - (it.x + 0.5));
       dy = Math.abs(y - (it.y + 0.5));
       if ((it.r || 0) % 2 === 0) {
-        if (dx < 0.62 && dy < 0.35) { tunnelHit.it = it; tunnelHit.d = dx; return tunnelHit; }
+        if (dx < 1.04 && dy < 0.36) { tunnelHit.it = it; tunnelHit.d = dx; return tunnelHit; }
       } else {
-        if (dy < 0.62 && dx < 0.35) { tunnelHit.it = it; tunnelHit.d = dy; return tunnelHit; }
+        if (dy < 1.04 && dx < 0.36) { tunnelHit.it = it; tunnelHit.d = dy; return tunnelHit; }
       }
     }
     return null;
@@ -1182,7 +1408,7 @@
         bPh = moving ? (tMs * 0.014 + i * 0.9 + t * 1.7) : 0;
         bounce = moving ? Math.abs(Math.sin(bPh)) : 0;
         tn = tunnelNearCar(src, car.x, car.y);
-        dark = tn ? Math.max(0, Math.min(1, (0.58 - tn.d) / 0.28)) : 0;
+        dark = tn ? Math.max(0, Math.min(1, (0.98 - tn.d) / 0.36)) : 0;
         if (ts && ts.drawTrainCar) {
           c.save();
           if (dark > 0.01) { c.globalAlpha *= (1 - 0.68 * dark); }
@@ -1209,19 +1435,19 @@
       if (car && t < tunnelState.length) {
         tn0 = tunnelNearCar(src, car.x, car.y);
         stRec = tunnelState[t];
-        if (tn0 && tn0.d < 0.56) {
+        if (tn0 && tn0.d < 0.96) {
           if ((tn0.it.r || 0) % 2 === 0) { bx = Math.cos(car.angle) >= 0 ? 1 : -1; by = 0; }
           else { bx = 0; by = Math.sin(car.angle) >= 0 ? 1 : -1; }
           stRec.active = true; stRec.tx = tn0.it.x; stRec.ty = tn0.it.y; stRec.bx = bx; stRec.by = by;
           if (tunnelBeamCount < tunnelBeams.length) {
             bm = tunnelBeams[tunnelBeamCount++];
-            bm.x = tn0.it.x + 0.5 + bx * 0.44;
-            bm.y = tn0.it.y + 0.5 + by * 0.44;
+            bm.x = tn0.it.x + 0.5 + bx * 0.92;
+            bm.y = tn0.it.y + 0.5 + by * 0.92;
             bm.bx = bx; bm.by = by;
-            bm.intensity = Math.max(0.45, Math.min(1, 1.15 - tn0.d));
+            bm.intensity = Math.max(0.45, Math.min(1, 1.35 - tn0.d));
           }
         } else if (stRec.active) {
-          emitTunnelBurst(stRec.tx + 0.5 + stRec.bx * 0.46, stRec.ty + 0.5 + stRec.by * 0.46, stRec.bx, stRec.by, tMs);
+          emitTunnelBurst(stRec.tx + 0.5 + stRec.bx * 0.94, stRec.ty + 0.5 + stRec.by * 0.94, stRec.bx, stRec.by, tMs);
           stRec.active = false;
         }
       }
@@ -1305,7 +1531,7 @@
     for (i = 0; i < src.items.length; i++) {
       it = src.items[i]; if (it.t !== 'tunnel') { continue; }
       s = view.toScreen(it.x + 0.5, it.y + 0.5);
-      if (s.x < -z || s.y < -z || s.x > viewW + z || s.y > viewH + z) { continue; }
+      if (s.x < -z * 2 || s.y < -z * 2 || s.x > viewW + z * 2 || s.y > viewH + z * 2) { continue; }
       if (ts && ts.drawObject) {
         objOpt.colorIndex = 0; objOpt.sway = 0; objOpt.phase = 0; objOpt.rot = it.r || 0;
         ts.drawObject(c, 'tunnelTop', s.x - z * 0.5, s.y - z * 0.5, z, objOpt);
@@ -1352,11 +1578,9 @@
   }
   /* ---------- 손님과 짐 (scene.riders = TrainRiders 객체. 그리기용 함수 waiting/leaving/floating/onboard만 읽는다) ---------- */
   var RIDER_MIN_Z = 18;                 // 이보다 작게 보이면 그리지 않는다(px/칸)
-  var PERSON_H = 0.5, ONBOARD_H = 0.28;     // 사람 키(칸 단위 배율)
-  var WAIT_Y = 0.4, WAIT_DX = 0.26, BOX_DX = 0.34;   // 역 칸 가운데에서 서는 자리(선로 아래쪽)
+  var ONBOARD_SCALE = 0.64;             // 기차 객차 위 3D 손님/짐 배율
+  var WAIT_Y = 0.44, WAIT_DX = 0.24, BOX_DX = 0.26;   // 역 칸 가운데에서 서는 자리(선로 아래쪽)
   var LEAVE_FADE_FROM = 1.5, LEAVE_TOTAL = 2, FLOAT_TOTAL = 1.5, FLOAT_RISE = 1.6;   // 초, 칸
-  var SKIN = '#ffd9b3', BOX_COLORS = ['#c8955a', '#b7803f', '#a56a2e'], BOX_SIZE = [0.55, 0.75, 1];
-  var PERSON_SHIRT = ['#e5594f', '#4f9be5', '#4fb86b', '#f0a030'], PERSON_HAIR = ['#5a3a22', '#2a2a2a', '#e8b84a', '#8a4b2a'];
   var stListGame = null, stListVer = -1, stList = [];     // 역 목록 캐시(선로 version이 같으면 재사용)
 
   function stationList(game) {
@@ -1367,108 +1591,100 @@
     circle(c, x - r * 0.5, y, r * 0.55, '#ff4f6d'); circle(c, x + r * 0.5, y, r * 0.55, '#ff4f6d');
     c.beginPath(); c.moveTo(x - r * 1.0, y + r * 0.2); c.lineTo(x + r * 1.0, y + r * 0.2); c.lineTo(x, y + r * 1.4); c.closePath(); c.fill();
   }
-  // 사람: 발 가운데 (x, y), 키 h px. lift는 뛰는 높이, arm은 손 흔들기(true면 한 손을 듦). 둥근 얼굴과 몸, 왼쪽 위 빛
-  function drawPerson(c, x, y, h, look, lift, arm) {
-    var k = look % 4, r = h * 0.28, bw = h * 0.5, bh = h * 0.42, by = y - lift - bh, hy = by - r * 0.85;
-    ell(c, x, y, h * 0.3, h * 0.09, 'rgba(0,0,0,0.22)');
-    rr(c, x - bw / 2, by, bw, bh, bw * 0.35); c.fillStyle = PERSON_SHIRT[k]; c.fill();
-    rr(c, x - bw * 0.4, by + bh * 0.1, bw * 0.26, bh * 0.55, bw * 0.13); c.fillStyle = 'rgba(255,255,255,0.3)'; c.fill();
-    circle(c, x + bw * 0.58, arm ? by - r * 0.2 : by + bh * 0.5, r * 0.32, SKIN);
-    circle(c, x, hy, r, SKIN);
-    c.beginPath(); c.arc(x, hy, r * 1.04, Math.PI * 1.05, Math.PI * 1.95); c.closePath(); c.fillStyle = PERSON_HAIR[k]; c.fill();
-    if (k === 1) { rr(c, x - r * 1.1, hy - r * 0.45, r * 2.2, r * 0.3, r * 0.15); c.fillStyle = PERSON_SHIRT[k]; c.fill(); }
-    if (k === 2) { circle(c, x - r * 1.05, hy + r * 0.1, r * 0.3, PERSON_HAIR[k]); circle(c, x + r * 1.05, hy + r * 0.1, r * 0.3, PERSON_HAIR[k]); }
-    if (k === 3) { circle(c, x, hy - r * 1.1, r * 0.38, PERSON_HAIR[k]); }
-    circle(c, x - r * 0.38, hy + r * 0.15, r * 0.11, '#333'); circle(c, x + r * 0.38, hy + r * 0.15, r * 0.11, '#333');
-    circle(c, x - r * 0.18, hy - r * 0.45, r * 0.3, 'rgba(255,255,255,0.35)');
-    c.beginPath(); c.arc(x, hy + r * 0.3, r * 0.3, 0.2, Math.PI - 0.2); c.strokeStyle = '#a0522d'; c.lineWidth = Math.max(1, r * 0.1); c.stroke();
+  function riderRole(r) {
+    if (!r) { return 'bunny'; }
+    if (r.role) { return r.role; }
+    if (r.kind === 'c') { return 'luggage'; }
+    return (r.look % 2 === 1 || r.look === 2) ? 'bear' : 'bunny';
   }
-  // 짐: 상자 3단계(작음, 보통, 큼). 앞면, 윗면(밝음), 옆면(어두움), 띠
-  function drawBox(c, x, y, h, look) {
-    var k = look % 3, s = h * 0.95 * BOX_SIZE[k], d = s * 0.3, fh = s * 0.8;
-    ell(c, x + d * 0.4, y, s * 0.6, s * 0.14, 'rgba(0,0,0,0.22)');
-    c.fillStyle = BOX_COLORS[k]; c.fillRect(x - s / 2, y - fh, s, fh);
-    c.beginPath(); c.moveTo(x - s / 2, y - fh); c.lineTo(x - s / 2 + d, y - fh - d); c.lineTo(x + s / 2 + d, y - fh - d); c.lineTo(x + s / 2, y - fh); c.closePath();
-    c.fillStyle = '#e3bd8a'; c.fill();
-    c.beginPath(); c.moveTo(x + s / 2, y - fh); c.lineTo(x + s / 2 + d, y - fh - d); c.lineTo(x + s / 2 + d, y - d); c.lineTo(x + s / 2, y); c.closePath();
-    c.fillStyle = 'rgba(60,30,0,0.35)'; c.fill();
-    c.fillStyle = '#f5e6c8'; c.fillRect(x - s * 0.08, y - fh, s * 0.16, fh);
-  }
-  function drawRider(c, r, x, y, h, lift, arm) {
-    if (r.kind === 'c') { drawBox(c, x, y, h, r.look); } else { drawPerson(c, x, y, h, r.look, lift, arm); }
-  }
-  function drawWaiting(c, list, sx, sy, z, tMs, isGrand) {
-    var i, r, n = 0, m = 0, h = z * PERSON_H, x, yOff = (isGrand ? 0.16 : WAIT_Y) * z, hop, ts = TS();
+  function drawSpriteRider(c, ts, r, x, y, z, scale, destThemeIdx, phase, lift, bubbleSide) {
+    var role = riderRole(r), rad;
     if (ts && ts.drawRider) {
-      for (i = 0; i < list.length; i++) {
-        r = list[i];
-        if (r.kind === 'c') {
-          x = sx + ((isGrand ? 0.42 : BOX_DX) + m++ * 0.28) * z;
-          riderOpt.lift = 0;
-        } else {
-          x = sx + ((isGrand ? -0.58 : -BOX_DX) + n++ * (isGrand ? 0.30 : WAIT_DX)) * z;
-          riderOpt.lift = r.cheer ? Math.abs(Math.sin(tMs / 160)) * 0.08 * z : 0;
-        }
-        riderOpt.destThemeIdx = (r.destThemeIdx != null && r.destThemeIdx >= 0) ? r.destThemeIdx : null;
-        riderOpt.phase = r.cheer ? (tMs * 0.012) : (r.wave ? (tMs * 0.006) : (tMs * 0.003 + i));
-        riderOpt.scale = 1;
-        ts.drawRider(c, r.role || (r.kind === 'c' ? 'luggage' : 'bunny'), x, sy + yOff, z, riderOpt);
-      }
+      riderOpt.destThemeIdx = (destThemeIdx != null && destThemeIdx >= 0) ? destThemeIdx : null;
+      riderOpt.phase = phase || 0;
+      riderOpt.lift = lift || 0;
+      riderOpt.scale = scale || 1;
+      riderOpt.bubbleSide = bubbleSide || null;
+      ts.drawRider(c, role, x, y, z, riderOpt);
       return;
     }
+    rad = z * 0.16 * (scale || 1);
+    circle(c, x, y - rad, rad, role === 'luggage' ? '#81d4fa' : (role === 'bear' ? '#c68b59' : '#fffdf5'));
+  }
+  function drawWaiting(c, list, sx, sy, z, tMs, isGrand, isVert, running) {
+    var i, r, n = 0, m = 0, x, y, yOff = (isGrand ? 0.42 : WAIT_Y) * z, lift, phase, ts = TS(), bSide;
     for (i = 0; i < list.length; i++) {
       r = list[i];
-      if (r.kind === 'c') { drawBox(c, sx + (BOX_DX + m++ * 0.2) * z, sy + yOff, h, r.look); continue; }
-      x = sx + (-BOX_DX + n++ * WAIT_DX) * z;
-      hop = r.cheer ? Math.abs(Math.sin(tMs / 160)) * 0.08 * z : 0;
-      drawPerson(c, x, sy + yOff, h, r.look, hop, r.wave || r.cheer);
+      if (isVert) {
+        x = sx + (isGrand ? 0.64 : 0.56) * z;
+        y = sy + (-0.36 + i * 0.36) * z;
+        lift = (r.kind !== 'c' && r.cheer) ? Math.abs(Math.sin(tMs / 160)) * 0.08 * z : 0;
+        bSide = 'right';
+      } else {
+        if (r.kind === 'c') {
+          x = sx + ((isGrand ? 0.42 : BOX_DX) + m++ * 0.28) * z;
+          lift = 0;
+        } else {
+          x = sx + ((isGrand ? -0.58 : -BOX_DX) + n++ * (isGrand ? 0.30 : WAIT_DX)) * z;
+          lift = r.cheer ? Math.abs(Math.sin(tMs / 160)) * 0.08 * z : 0;
+        }
+        y = sy + yOff;
+        bSide = 'below';
+      }
+      phase = running ? (tMs * (TAU / 2600) + i * 1.15) : 0;
+      drawSpriteRider(c, ts, r, x, y, z, 1, r.destThemeIdx, phase, lift, bSide);
     }
   }
-  function drawLeaving(c, list, sx, sy, z) {
-    var i, o, a, lift;
+  function drawLeaving(c, list, sx, sy, z, isVert) {
+    var i, o, a, lift, rx, ry, ts = TS();
     for (i = 0; i < list.length; i++) {
       o = list[i]; a = o.age > LEAVE_FADE_FROM ? (LEAVE_TOTAL - o.age) / (LEAVE_TOTAL - LEAVE_FADE_FROM) : 1;
       lift = Math.abs(Math.sin(o.age * 7)) * 0.1 * z * (1 - o.age / LEAVE_TOTAL);
+      rx = isVert ? (sx + 0.56 * z) : (sx + (i - (list.length - 1) / 2) * 0.24 * z);
+      ry = isVert ? (sy + (i - (list.length - 1) / 2) * 0.30 * z) : (sy + WAIT_Y * z);
       c.globalAlpha = Math.max(0, Math.min(1, a));
-      drawRider(c, o, sx + (i - (list.length - 1) / 2) * 0.24 * z, sy + WAIT_Y * z, z * PERSON_H, lift, true);
-      drawHeart(c, sx + (i - (list.length - 1) / 2) * 0.24 * z, sy - 0.06 * z - o.age * 0.12 * z, z * 0.07);
+      drawSpriteRider(c, ts, o, rx, ry, z, 1, null, 0, lift, null);
+      drawHeart(c, rx, ry - 0.50 * z - o.age * 0.12 * z, z * 0.07);
       c.globalAlpha = 1;
     }
   }
   function drawFloating(c, list, view, z) {   // 역이 지워져 풍선을 타고 떠오른다
-    var i, o, t, s, x, y;
+    var i, o, t, s, x, y, ts = TS();
     for (i = 0; i < list.length; i++) {
       o = list[i]; t = o.age / FLOAT_TOTAL; s = view.toScreen(o.x + 0.5, o.y + 0.5);
       x = s.x; y = s.y + WAIT_Y * z - t * FLOAT_RISE * z;
       c.globalAlpha = Math.max(0, 1 - t * t);
       c.strokeStyle = '#777'; c.lineWidth = 1; c.beginPath(); c.moveTo(x, y - z * 0.3); c.lineTo(x, y - z * 0.6); c.stroke();
       circle(c, x, y - z * 0.78, z * 0.18, '#ff6f91'); circle(c, x - z * 0.06, y - z * 0.85, z * 0.05, 'rgba(255,255,255,0.5)');
-      drawRider(c, o, x, y, z * PERSON_H, 0, true);
+      drawSpriteRider(c, ts, o, x, y, z, 1, null, 0, 0, null);
       c.globalAlpha = 1;
     }
   }
-  function drawOnboard(c, rd, trains, view, z) {   // 기차 위에 탄 사람과 짐을 작게
-    var t, list, car, s, i, n, x, y;
+  function drawOnboard(c, rd, trains, view, z) {   // 기차 위에 탄 토끼·곰·짐을 작게
+    var t, list, car, s, i, n, x, y, ts = TS();
     for (t = 0; t < trains.length; t++) {
       list = rd.onboard(t); n = list.length;
       if (!n || !trains[t].cars.length) { continue; }
       car = trains[t].cars[Math.min(1, trains[t].cars.length - 1)]; s = view.toScreen(car.x, car.y);
       for (i = 0; i < n; i++) {
-        x = s.x + (i - (n - 1) / 2) * 0.2 * z; y = s.y - 0.06 * z;
-        drawRider(c, list[i], x, y, z * ONBOARD_H, 0, false);
+        x = s.x + (i - (n - 1) / 2) * 0.22 * z; y = s.y + 0.10 * z;
+        drawSpriteRider(c, ts, list[i], x, y, z, ONBOARD_SCALE, null, 0, 0, null);
       }
     }
   }
   function drawRiders(c, scene, view, z, tMs) {
-    var rd = scene.riders, sts, i, st, s, list, isGrand;
+    var rd = scene.riders, sts, i, st, s, list, isGrand, isVert, p, running;
     if (!rd || z < RIDER_MIN_Z) { return; }
     sts = stationList(scene.game);
+    running = !!(scene.game && scene.game.running);
     for (i = 0; i < sts.length; i++) {
       st = sts[i]; s = view.toScreen(st.x + 0.5, st.y + 0.5);
       if (s.x < -z * 2 || s.y < -z * 2 || s.x > viewW + z * 2 || s.y > viewH + z * 2) { continue; }
       isGrand = !!(st.grand || st.t === 'grandStation');
-      list = rd.waiting(st.x, st.y); if (list.length) { drawWaiting(c, list, s.x, s.y, z, tMs, isGrand); }
-      list = rd.leaving(st.x, st.y); if (list.length) { drawLeaving(c, list, s.x, s.y, z); }
+      p = (scene.game && scene.game.get) ? scene.game.get(st.x, st.y) : null;
+      isVert = !!p && ((p.r || 0) % 2 === 1);
+      list = rd.waiting(st.x, st.y); if (list.length) { drawWaiting(c, list, s.x, s.y, z, tMs, isGrand, isVert, running); }
+      list = rd.leaving(st.x, st.y); if (list.length) { drawLeaving(c, list, s.x, s.y, z, isVert); }
     }
     list = rd.floating(); if (list.length) { drawFloating(c, list, view, z); }
     drawOnboard(c, rd, scene.trains || [], view, z);
@@ -1643,7 +1859,7 @@
 
   /* ---------- 공개: 미리보기 ---------- */
   function thumb(work, c, wPx, hPx) {
-    var src = sourceFromWork(work || {}), z = Math.min(wPx / src.cols, hPx / src.rows), L, rg, i, it, items;
+    var src = sourceFromWork(work || {}), z = Math.min(wPx / src.cols, hPx / src.rows), L, rg, i, it, items, ts = TS();
     L = { C: z, ox: (wPx - src.cols * z) / 2, oy: (hPx - src.rows * z) / 2, cols: src.cols, rows: src.rows };
     rg = { x0: 0, x1: src.cols - 1, y0: 0, y1: src.rows - 1 };
     c.save();
@@ -1655,7 +1871,14 @@
     items = src.items;
     for (i = 0; i < items.length; i++) {
       it = items[i];
-      if (it.t === 'tunnel') { drawTunnel(c, (it.x + 0.5) * z, (it.y + 0.5) * z, z, isVertical(it)); }
+      if (it.t === 'tunnel') {
+        if (ts && ts.drawObject) {
+          objOpt.colorIndex = 0; objOpt.sway = 0; objOpt.phase = 0; objOpt.rot = it.r || 0; objOpt.themeIdx = null;
+          ts.drawObject(c, 'tunnelTop', it.x * z, it.y * z, z, objOpt);
+        } else {
+          drawTunnel(c, (it.x + 0.5) * z, (it.y + 0.5) * z, z, isVertical(it));
+        }
+      }
     }
     c.restore(); c.restore();
   }
