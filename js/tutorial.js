@@ -1,6 +1,7 @@
 /* tutorial.js - v13 크림 유리 5단계 인터랙티브 스포트라이트 튜토리얼 (window.TrainTutorial).
    역할: 자유 놀이 첫 진입/재시청 시 5단계(스마트 1탭 -> 끝점 끌어잇기 -> 출발 -> 경적 -> 보급상자) 스포트라이트 안내 및 6초 무입력 고스트 펄스.
-   공개 함수: init, start, stop, hide, skip, next, notify, reposition, isActive, currentStep, isSeen.
+   공개 함수: init, start, stop, hide, skip, next, notify, reposition, isActive, currentStep, isSeen, spotlight, spotlightOff.
+   spotlight(rects, onCancel): 5단계와 따로, 여러 곳을 같은 고리(tt-ring)와 같은 어두운 막으로 강조하고 [취소] 버튼을 둔다(기차 추가 때 시작역 고르기). rects=[{left,top,width,height}] px. 칸 수가 같으면 다시 불러도 요소를 새로 만들지 않는다.
    의존 모듈: TrainHud(레이아웃), TrainSound(quizOk/tap 효과음, 방어 호출). ES5 문법.
    핵심 안전 설계: 오버레이 배경/SVG/손가락/말풍선 카드는 pointer-events: none 이고,
    내부 버튼([건너뛰기 ⏩], [다음]/[완료])만 pointer-events: auto 로 두어 게임 입력과 E2E 테스트를 차단하지 않는다. */
@@ -535,6 +536,68 @@
     }
   }
 
+  // ---- 여러 곳 강조(시작역 고르기 등). 5단계 안내와 같은 고리와 막을 쓴다 ----
+  var spot = { on: false, rings: [], holes: [], btn: null, onCancel: null };
+  var SPOT_MIN_PX = 48;      // 고리 최소 지름(아이 손가락)
+  var SPOT_PAD_PX = 6;
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+
+  function spotTrim(n) {
+    var doc = global.document, mask = doc.getElementById('tt-cutout-mask'), ring, hole;
+    while (spot.rings.length > n) {
+      dom.layer.removeChild(spot.rings.pop());
+      mask.removeChild(spot.holes.pop());
+    }
+    while (spot.rings.length < n) {
+      ring = doc.createElement('div'); hole = doc.createElementNS(SVG_NS, 'rect');
+      ring.className = 'tt-ring tt-round'; ring.setAttribute('aria-hidden', 'true');
+      hole.setAttribute('fill', 'black');
+      dom.layer.appendChild(ring); mask.appendChild(hole);
+      spot.rings.push(ring); spot.holes.push(hole);
+    }
+  }
+
+  function spotPlace(rects) {
+    var i, r, w, h, x, y, rad;
+    for (i = 0; i < rects.length; i++) {
+      r = rects[i];
+      w = Math.round(Math.max(SPOT_MIN_PX, r.width + SPOT_PAD_PX * 2)); h = Math.round(Math.max(SPOT_MIN_PX, r.height + SPOT_PAD_PX * 2));
+      x = Math.round(r.left + r.width * 0.5 - w * 0.5); y = Math.round(r.top + r.height * 0.5 - h * 0.5);
+      rad = String(Math.round(Math.min(w, h) * 0.5));
+      spot.rings[i].style.left = x + 'px'; spot.rings[i].style.top = y + 'px';
+      spot.rings[i].style.width = w + 'px'; spot.rings[i].style.height = h + 'px';
+      spot.holes[i].setAttribute('x', String(x)); spot.holes[i].setAttribute('y', String(y));
+      spot.holes[i].setAttribute('width', String(w)); spot.holes[i].setAttribute('height', String(h));
+      spot.holes[i].setAttribute('rx', rad); spot.holes[i].setAttribute('ry', rad);
+    }
+  }
+
+  function spotlight(rects, onCancel) {
+    if (!dom.layer || !rects) { return false; }
+    if (active) { closeLayer(); }
+    if (!spot.on) {
+      dom.hole.setAttribute('width', '0'); dom.hole.setAttribute('height', '0');
+      dom.layer.classList.remove('tt-hidden'); dom.layer.classList.add('tt-spot');
+      spot.btn = global.document.createElement('button');
+      spot.btn.type = 'button'; spot.btn.className = 'tt-btn tt-btn-skip tt-spot-cancel';
+      spot.btn.setAttribute('aria-label', 'cancel'); spot.btn.textContent = '\u2715';
+      dom.layer.appendChild(spot.btn);
+      bindBtn(spot.btn, function () { var f = spot.onCancel; spotlightOff(); if (f) { f(); } });
+      spot.on = true;
+    }
+    spot.onCancel = onCancel || null;
+    spotTrim(rects.length); spotPlace(rects);
+    return true;
+  }
+
+  function spotlightOff() {
+    if (!spot.on) { return; }
+    spotTrim(0);
+    if (spot.btn && spot.btn.parentNode) { spot.btn.parentNode.removeChild(spot.btn); }
+    spot.btn = null; spot.on = false; spot.onCancel = null;
+    dom.layer.classList.remove('tt-spot'); dom.layer.classList.add('tt-hidden');
+  }
+
   function closeLayer() {
     active = false;
     stepIdx = -1;
@@ -579,6 +642,7 @@
     if (global.TrainMissionUi && global.TrainMissionUi.isOpen && global.TrainMissionUi.isOpen()) { return false; }
     ensureDom();
     if (!dom.layer) { return false; }
+    spotlightOff();
     active = true;
     dom.layer.classList.remove('tt-hidden');
     enterStep(0);
@@ -586,6 +650,7 @@
   }
 
   function stop() {
+    spotlightOff();
     if (!active) { return; }
     closeLayer();
   }
@@ -645,6 +710,8 @@
     reposition: reposition,
     isActive: function () { return active; },
     currentStep: function () { return active ? (stepIdx + 1) : 0; },
-    isSeen: isSeen
+    isSeen: isSeen,
+    spotlight: spotlight,
+    spotlightOff: spotlightOff
   };
 })(window);

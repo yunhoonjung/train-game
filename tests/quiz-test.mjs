@@ -11,7 +11,7 @@ function test(name, fn) {
   catch (e) { failed++; console.log('FAIL ' + name + '\n' + e.stack); }
 }
 
-const SPROUT = ['S1', 'S2', 'S3', 'S4'], TREE = ['T1', 'T2', 'T3', 'T4'];
+const SPROUT = ['S1', 'S2', 'S3', 'S4'], TREE = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T8', 'T9'];
 const ALL = SPROUT.concat(TREE);
 const inR = (x, lo, hi) => Number.isInteger(x) && x >= lo && x <= hi;
 // 문서(EDU 7-2)를 그대로 옮긴 독립 검사. 코드의 표를 쓰지 않는다
@@ -24,9 +24,14 @@ const DOC = {
   T2: p => p.op === 'x' && [2, 5, 10].includes(p.a) && inR(p.b, 1, 5),
   T3: p => (p.op === 'x' && [2, 5, 10].includes(p.a) && inR(p.b, 1, 9)) ||
            (p.op === '-' && inR(p.a, 11, 18) && inR(p.b, 2, 9) && (p.a % 10) < p.b),
-  T4: p => p.op === 'x' && [2, 3, 4, 5, 10].includes(p.a) && inR(p.b, 1, 9)
+  T4: p => p.op === 'x' && [2, 3, 4, 5, 10].includes(p.a) && inR(p.b, 1, 9),
+  T5: p => p.op === 'x' && inR(p.a, 2, 9) && inR(p.b, 2, 9),
+  T6: p => p.op === '\u00f7' && inR(p.b, 2, 9) && inR(p.ans, 2, 9) && p.a === p.b * p.ans,
+  T7: p => (p.op === '+' && inR(p.a, 10, 80) && inR(p.b, 10, 80) && p.ans <= 99) || (p.op === '-' && inR(p.a, 20, 99) && inR(p.b, 10, p.a) && p.ans >= 1),
+  T8: p => (p.op === 'x' && inR(p.a, 10, 30) && inR(p.b, 2, 5)) || (p.op === '\u00f7' && inR(p.a, 10, 50) && inR(p.b, 2, 5) && p.a === p.b * p.ans),
+  T9: p => (p.op === 'x' && inR(p.a, 10, 99) && inR(p.b, 2, 9)) || (p.op === '\u00f7' && inR(p.a, 10, 99) && inR(p.b, 2, 9) && p.a === p.b * p.ans)
 };
-const solve = p => p.op === '+' ? p.a + p.b : p.op === '-' ? p.a - p.b : p.a * p.b;
+const solve = p => p.op === '+' ? p.a + p.b : p.op === '-' ? p.a - p.b : p.op === '\u00f7' ? p.a / p.b : p.a * p.b;
 const groupOf = lv => lv[0] === 'S' ? SPROUT : TREE;
 function expectLv(tier, lv) {
   const g = groupOf(lv), i = g.indexOf(lv);
@@ -37,11 +42,11 @@ function expectLv(tier, lv) {
 function kidAt(lv) { return { lv, ok: 0, miss: 0, recent: [], pos: [] }; }
 
 function checkCard(c) {
-  const hi = c.lv[0] === 'S' ? 10 : 90;
+  const hi = c.lv[0] === 'S' ? 10 : 900;
   assert.equal(c.ans, solve(c), 'ans');
   assert.ok(DOC[c.lv](c), 'doc range ' + c.key + ' ' + c.lv);
   if (c.src === 'floor' && c.lv === 'S1') assert.ok(c.ans <= 3, 'S1 floor sum<=3');
-  if (c.src === 'ceil' && c.lv === 'T4') assert.ok(c.b >= 6, 'T4 ceil b 6~9');
+  if (c.src === 'ceil' && c.lv === 'T9') assert.ok(c.b >= 6 && c.a >= 50, 'T9 ceil b 6~9, a 50~99');
   if (c.src === 'ceil') assert.equal(c.pic, 'none');
   if (c.lv[0] === 'S') assert.ok(inR(c.ans, 0, 10), 'sprout ans');
   assert.equal(c.choices.length, 3);
@@ -140,9 +145,9 @@ test('오르내림: 보통 첫 고르기 3연속 +1, 2연속 -1, 경계 밖 안 
   k = play(k, 'mid', true, true); assert.deepEqual([k.lv, k.ok], ['S2', 0]);
   k = play(k, 'mid', false, true); k = play(k, 'mid', false, true); assert.deepEqual([k.lv, k.miss], ['S1', 0]);
   k = play(k, 'mid', false, true); k = play(k, 'mid', false, true); assert.equal(k.lv, 'S1', '아래 경계');
-  let t = kidAt('T4');
+  let t = kidAt('T9');
   for (let i = 0; i < 6; i++) t = play(t, 'mid', true, true);
-  assert.equal(t.lv, 'T4', '위 경계');
+  assert.equal(t.lv, 'T9', '위 경계');
   let e = kidAt('S3');
   for (let i = 0; i < 5; i++) e = play(e, 'easy', i % 2 === 0, true);
   assert.deepEqual(e, kidAt('S3'), '쉬움 영향 0');

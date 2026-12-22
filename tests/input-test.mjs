@@ -255,5 +255,17 @@ test('4-3: 기차로 가기 z<32이면 기본 z, 따라가기는 손 뗀 뒤 2�
   v.pan(10, 0); assert.equal(v.isFollowing(), false);
 });
 
+test('따라가기(기차별): 움직이는 기차를 쫓으면 카메라 중심이 기차와 가운데 30% 안에서 맞고, 끌면 멈춘다', () => {
+  const v = makeView('big', [60, 64, 120, 64]); v.setCamera([64, 64, 72]); v.setFollowing(true);
+  let x = 64;
+  const dead = 1000 / 2 * 0.3 / 72;      // 작업 영역 가운데 30%(칸). view.js의 FOLLOW_DEAD_RATIO와 같은 값
+  for (let i = 0; i < 1200; i++) { x += 1.5 * 0.016; v.update(16); v.follow({ x, y: 64, hx: 1, hy: 0 }); }   // 약 19초, 초당 1.5칸
+  const c = v.camera();
+  assert.ok(x > 90 && Math.abs(c[0] - x) <= dead + 1e-6, 'cam ' + c[0] + ' train ' + x);
+  assert.equal(c[1], 64);
+  v.pan(10, 0); assert.equal(v.isFollowing(), false);
+  const keep = v.camera()[0]; v.follow({ x: x + 20, y: 64, hx: 1, hy: 0 }); assert.equal(v.camera()[0], keep);
+});
+
 console.log(failed ? '\n실패 ' + failed + '건' : '\n모두 통과');
 process.exit(failed ? 1 : 0);

@@ -2,7 +2,7 @@
    명세: docs/EDU.md 4-3, 5, 6, 7, 8-3, 9절. DOM, 저장소, 시계를 쓰지 않는다. 난수는 rng(0 이상 1 미만 함수)로 받는다.
    전역: window.TrainQuiz (Node는 require)
    공개 함수
-     PACE, LEVELS, GROUPS                  기준값 표와 단계표(읽기만)
+     PACE, ACC, LEVELS, GROUPS             기준값 표와 단계표(읽기만). ACC = 정답률 창 기준
      makeRng(seed)                         seed 정수 -> rng. 같은 seed = 같은 수열
      normalize(edu)                        -> 정리된 새 meta.edu(v:2). 없음, 깨짐, 범위 밖, 이전 형식(v:1) 처리
      kid(edu) / setKid(edu, kidState)      -> 지금 아이 상태 사본 / 그 아이 상태를 넣은 새 edu
@@ -15,7 +15,7 @@
      showPic(card, win)                    시각 힌트 표시 여부(2회 오답 누적 시 초기 pic 무관하게 true)
      isFull(edu, kind) / reward(edu, kind, gain)
                                            kind 'rail'|'obj'. reward -> {edu:새 edu, added:실제로 더한 수, wasted:버린 수}
-   card = {tier:'easy'|'mid'|'hard', lv, a, op:'+'|'-'|'x', b, ans, choices:[3개], pic:'always'|'miss'|'none',
+   card = {tier:'easy'|'mid'|'hard', lv, a, op:'+'|'-'|'x'|'\u00f7', b, ans, choices:[3개], pic:'always'|'miss'|'none',
            hint:'group'|'walk'|'ten'|'car', gain, key:'a+b' 꼴, src:'level'|'floor'|'ceil'|'rescue', misses}
    의존: 없음 */
 (function (root, factory) {
@@ -27,13 +27,17 @@
   var FORMAT = 2;   // meta.edu 형식 번호. 1은 이전판(구현 전) 형식
   var PACE = { railStart: 20, objStart: 6, railMax: 30, objMax: 10,
     gain: { easy: 5, mid: 7, hard: 10 }, upAfter: 3, downAfter: 2, noRepeat: 6, rescueAfter: 2 };
+  // 정답률 창: 최근 ACC_WINDOW번 첫 고르기 중 맞힌 비율이 ACC_UP 이상이면 한 단계 위, ACC_DOWN 이하면 한 단계 아래(연속 규칙과 함께 쓴다).
+  // 왜: 번갈아 틀리면 연속 2틀림이 안 와서 내려가지 않는다. 단계가 바뀌면 기록을 비운다
+  var ACC_WINDOW = 10, ACC_UP = 0.9, ACC_DOWN = 0.4;
+  var OP_DIV = '\u00f7';   // 나눗셈 기호. card.op에 그대로 들어가 화면이 그대로 찍는다
   var TIERS = ['easy', 'mid', 'hard'];
   var POS_RUN_MAX = 2;   // 정답 자리가 같은 곳에 연속으로 올 수 있는 최대 횟수
 
   // 그룹: 단계 순서와 답 범위(보기도 이 안에서만 만든다)
   var GROUPS = {
     sprout: { levels: ['S1', 'S2', 'S3', 'S4'], ansMin: 0, ansMax: 10 },
-    tree: { levels: ['T1', 'T2', 'T3', 'T4'], ansMin: 0, ansMax: 90 }
+    tree: { levels: ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T8', 'T9'], ansMin: 0, ansMax: 900 }
   };
 
   // 문제 틀: op, a/b 범위 [최소, 최대] 또는 aSet(고를 수 목록), bUpToA(b 최대 = a), ans 범위
@@ -46,6 +50,16 @@
   var SUB_BORROW = { op: '-', a: [11, 18], b: [2, 9], ans: [0, 9] };   // 답 9 이하 = 반드시 받아내림
   var MUL_MIX = { op: 'x', aSet: [2, 3, 4, 5, 10], b: [1, 9] };
 
+  // 8살 위쪽 단계(T5~T9). 위 끝 T9 = 두 자리 x 한 자리, 두 자리 ÷ 한 자리(나누어떨어짐). 나눗셈 틀: b 나누는 수, q 몫 범위, a 나뉘는 수 범위
+  var MUL_FULL = { op: 'x', a: [2, 9], b: [2, 9] };
+  var DIV_ONE = { op: OP_DIV, a: [4, 81], b: [2, 9], q: [2, 9] };
+  var ADD_TWO = { op: '+', a: [10, 80], b: [10, 80], ans: [20, 99] };
+  var SUB_TWO = { op: '-', a: [20, 99], b: [10, 90], bUpToA: true, ans: [1, 89] };
+  var MUL_TWO_S = { op: 'x', a: [10, 30], b: [2, 5] };
+  var DIV_TWO_S = { op: OP_DIV, a: [10, 50], b: [2, 5], q: [2, 25] };
+  var MUL_TWO = { op: 'x', a: [10, 99], b: [2, 9] };
+  var DIV_TWO = { op: OP_DIV, a: [10, 99], b: [2, 9], q: [2, 49] };
+
   // 단계표(EDU 7-2). forms 여럿이면 반반으로 고른다
   var LEVELS = {
     S1: { group: 'sprout', pic: 'always', forms: [ADD_SMALL] },
@@ -55,7 +69,12 @@
     T1: { group: 'tree', pic: 'miss', forms: [ADD_CARRY] },
     T2: { group: 'tree', pic: 'miss', forms: [MUL_EASY] },
     T3: { group: 'tree', pic: 'none', forms: [MUL_EASY9, SUB_BORROW] },
-    T4: { group: 'tree', pic: 'none', forms: [MUL_MIX] }
+    T4: { group: 'tree', pic: 'none', forms: [MUL_MIX] },
+    T5: { group: 'tree', pic: 'none', forms: [MUL_FULL] },
+    T6: { group: 'tree', pic: 'none', forms: [DIV_ONE] },
+    T7: { group: 'tree', pic: 'none', forms: [ADD_TWO, SUB_TWO] },
+    T8: { group: 'tree', pic: 'none', forms: [MUL_TWO_S, DIV_TWO_S] },
+    T9: { group: 'tree', pic: 'none', forms: [MUL_TWO, DIV_TWO] }
   };
   // 맨 아래 단계의 쉬움 카드(같은 연산, 수 범위 절반)와 맨 위 단계의 어려움 카드(그림 없음, 큰 수 쪽)
   var FLOOR = {
@@ -65,7 +84,7 @@
   var CEIL = {
     S4: { pic: 'none', forms: [{ op: '+', a: [1, 9], b: [1, 9], ans: [6, 10] },
       { op: '-', a: [6, 10], b: [1, 10], bUpToA: true, ans: [0, 9] }] },
-    T4: { pic: 'none', forms: [{ op: 'x', aSet: [2, 3, 4, 5, 10], b: [6, 9] }] }
+    T9: { pic: 'none', forms: [{ op: 'x', a: [50, 99], b: [6, 9] }, { op: OP_DIV, a: [50, 99], b: [6, 9], q: [6, 16] }] }
   };
   // 막힘 방지: 그림을 세면 풀리는 문제(EDU 5절)
   var RESCUE = { pic: 'always', forms: [{ op: '+', a: [1, 4], b: [1, 4], ans: [2, 5] }] };
@@ -85,12 +104,25 @@
 
   /* ---------- 문제 하나 ---------- */
 
-  function solve(a, op, b) { return op === '+' ? a + b : op === '-' ? a - b : a * b; }
+  function solve(a, op, b) { return op === '+' ? a + b : op === '-' ? a - b : op === OP_DIV ? a / b : a * b; }
   function keyOf(a, op, b) { return a + op + b; }
+
+  // 나눗셈 틀: 나누는 수 b와 몫 q를 돌며 a = b * q가 a 범위 안인 것만(항상 나누어떨어짐)
+  function expandDiv(form) {
+    var out = [], b, q, a;
+    for (b = form.b[0]; b <= form.b[1]; b++) {
+      for (q = form.q[0]; q <= form.q[1]; q++) {
+        a = b * q;
+        if (a >= form.a[0] && a <= form.a[1]) { out.push({ a: a, op: OP_DIV, b: b, ans: q }); }
+      }
+    }
+    return out;
+  }
 
   // 틀 하나가 낼 수 있는 모든 문제 {a, op, b, ans}. 왜 다 펼치나: 가장 큰 틀도 50개 안팎이라 거절 표본보다 단순하고 끝이 보장된다
   function expand(form) {
     var out = [], as = form.aSet || [], a, b, i, bMax, ans;
+    if (form.op === OP_DIV) { return expandDiv(form); }
     if (!form.aSet) { for (a = form.a[0]; a <= form.a[1]; a++) { as.push(a); } }
     for (i = 0; i < as.length; i++) {
       a = as[i]; bMax = form.bUpToA ? Math.min(form.b[1], a) : form.b[1];
@@ -109,6 +141,8 @@
     if (p.op === '+') { list.push(Math.abs(p.a - p.b)); }
     if (p.op === '-') { list.push(p.a + p.b); }
     if (p.op === 'x') { list.push(p.a + p.b, p.a * (p.b + sign), p.a * (p.b - sign)); }
+    if (p.op === OP_DIV) { list.push(p.a - p.b, p.b); }
+    if ((p.op === '+' || p.op === '-') && p.a > 10) { list.push(p.ans + 10 * sign, p.ans - 10 * sign); }
     list.push(p.ans + sign, p.ans - sign, p.ans + 2 * sign, p.ans - 2 * sign);
     for (i = 0; i < list.length && out.length < 2; i++) {
       v = list[i];
@@ -130,7 +164,7 @@
   }
 
   function hintOf(p) {
-    if (p.op === 'x') { return 'car'; }
+    if (p.op === 'x' || p.op === OP_DIV) { return 'car'; }
     if (p.op === '-') { return 'walk'; }
     return p.ans > 10 ? 'ten' : 'group';
   }
@@ -227,10 +261,21 @@
   function after(kidState, card, verdict) {
     var kid = copyJson(kidState), ok = verdict.result === 'ok';
     if (!verdict.first || card.tier === 'easy' || (card.tier === 'hard' && !ok)) { return kid; }
+    var dir;
     if (ok) { kid.ok += 1; kid.miss = 0; } else { kid.miss += 1; kid.ok = 0; }
-    if (kid.ok >= PACE.upAfter) { kid.lv = stepLevel(kid.lv, 1); kid.ok = 0; }
-    if (kid.miss >= PACE.downAfter) { kid.lv = stepLevel(kid.lv, -1); kid.miss = 0; }
+    kid.hist = (kid.hist || []).concat([ok ? 1 : 0]).slice(-ACC_WINDOW);
+    dir = kid.ok >= PACE.upAfter ? 1 : kid.miss >= PACE.downAfter ? -1 : windowDir(kid.hist);
+    if (dir !== 0) { kid.lv = stepLevel(kid.lv, dir); kid.ok = 0; kid.miss = 0; kid.hist = []; }
     return kid;
+  }
+
+  // 정답률 창이 가득 찼을 때만 판단: 1 위, -1 아래, 0 그대로. hist = 최근 첫 고르기 결과(1 맞힘, 0 틀림)
+  function windowDir(hist) {
+    var sum = 0, i, rate;
+    if (hist.length < ACC_WINDOW) { return 0; }
+    for (i = 0; i < hist.length; i++) { sum += hist[i]; }
+    rate = sum / hist.length;
+    return rate >= ACC_UP ? 1 : rate <= ACC_DOWN ? -1 : 0;
   }
 
   /* 시각 힌트(블록/묶음) 표시 여부. 2회 오답 누적 시 초기 pic 플래그와 무관하게 강제 표시 */
@@ -272,8 +317,11 @@
     if (GROUPS[group].levels.indexOf(raw.lv) >= 0) { k.lv = raw.lv; }
     k.ok = cleanStreak(raw.ok, PACE.upAfter);
     k.miss = cleanStreak(raw.miss, PACE.downAfter);
+    if (Array.isArray(raw.hist)) {   // 선택 항목. 없는 이전 저장은 그대로 두고 기록은 비어 있는 것으로 본다
+      k.hist = raw.hist.filter(function (v) { return v === 0 || v === 1; }).slice(-ACC_WINDOW);
+    }
     if (Array.isArray(raw.recent)) {
-      k.recent = raw.recent.filter(function (s) { return typeof s === 'string' && /^\d{1,2}[+\-x]\d{1,2}$/.test(s); }).slice(-PACE.noRepeat);
+      k.recent = raw.recent.filter(function (s) { return typeof s === 'string' && /^\d{1,2}[+\-x\u00f7]\d{1,2}$/.test(s); }).slice(-PACE.noRepeat);
     }
     if (Array.isArray(raw.pos)) {
       k.pos = raw.pos.filter(function (p) { return p === 0 || p === 1 || p === 2; }).slice(-POS_RUN_MAX);
@@ -298,7 +346,7 @@
   function setKid(edu, kidState) { var e = copyJson(edu); e.kids[e.cur] = copyJson(kidState); return e; }
   function switchKid(edu) { var e = copyJson(edu); e.cur = e.cur === 'tree' ? 'sprout' : 'tree'; return e; }
 
-  return { PACE: PACE, LEVELS: LEVELS, GROUPS: GROUPS, makeRng: makeRng, normalize: normalize,
+  return { PACE: PACE, ACC: { window: ACC_WINDOW, up: ACC_UP, down: ACC_DOWN }, LEVELS: LEVELS, GROUPS: GROUPS, makeRng: makeRng, normalize: normalize,
     kid: kid, setKid: setKid, switchKid: switchKid, cards: cards, judge: judge, after: after,
     reissue: reissue, showPic: showPic, isFull: isFull, reward: reward };
 }));

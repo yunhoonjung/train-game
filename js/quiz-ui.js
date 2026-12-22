@@ -77,6 +77,8 @@ var TrainQuizUi = (function () {
     return w;
   }
 
+  var HINT_MAX_A = 30;   // 이보다 큰 수는 그림 힌트를 그리지 않는다(상자 점이 화면을 넘음)
+
   function picsOf(card) {
     if (card.op === '+') {
       return { left: woodBlocks(card.a, 'tq-blk-a', 0), right: woodBlocks(card.b, 'tq-blk-b', card.a) };
@@ -88,7 +90,9 @@ var TrainQuizUi = (function () {
         right: ''
       };
     }
-    return { left: '', right: cargoCrates(card.a, card.b) };
+    // 나눗셈: 몫 개수의 상자에 나누는 수만큼 점. 큰 수(두 자리 x 한 자리 등)는 그림이 너무 커서 그리지 않는다
+    if (card.op === '\u00f7') { return { left: card.a <= HINT_MAX_A ? cargoCrates(card.b, card.ans) : '', right: '' }; }
+    return { left: '', right: card.a <= HINT_MAX_A ? cargoCrates(card.a, card.b) : '' };
   }
 
   function picVisible(card) {

@@ -237,5 +237,38 @@ test('aux/under 저장-읽기-load 왕복', () => {
   assert.ok(!('aux' in lg) && !('under' in lg) && lg.p.length === work.p.length);
 });
 
+// ---- 기차별 종류(v22): 저장 형식은 기차 항목의 선택 항목 style. 없으면 k(옛 전체 종류)로 채운다 ----
+test('기차별 종류: 기차마다 다른 종류가 저장-읽기 뒤에도 남는다', () => {
+  const L = createRequire(import.meta.url)('../js/logic.js');
+  const g = L.createGame({ w: 30, h: 30 });
+  for (let i = 0; i < 8; i++) g.place(5 + i, 5, 'straight', 0);
+  g.addTrain({ x: 6, y: 5, style: 'steam' }); g.addTrain({ x: 10, y: 5, style: 'express' }); g.addTrain({ x: 8, y: 5, style: 'diesel' });
+  const d = g.dump();
+  const back = S.unpack(JSON.parse(JSON.stringify(S.pack({ logic: d, riders: { q: [], c: [], on: [[], [], []] }, cam: [0, 0, 1], extra: { shape: 'square', w: 30, h: 30, t: 1 } })))).logic;
+  const g2 = L.createGame({ w: 30, h: 30 }); g2.load(back, { fixed: false });
+  assert.deepEqual(g2.trains.map(t => t.style), ['steam', 'express', 'diesel']);
+});
+test('기차별 종류: style 없는 예전 저장은 k로 채우고 기차마다 따로 읽는다', () => {
+  const L = createRequire(import.meta.url)('../js/logic.js');
+  const old = S.unpack(JSON.parse(JSON.stringify(S.pack({ logic: { p: [3, 3, 0, 0, 4, 3, 0, 0, 5, 3, 0, 0], fx: [], st: [], sw: [],
+    tr: [{ k: 'diesel', x: 3, y: 3, from: 0, run: 0, sp: 0 }, { k: 'fast', x: 5, y: 3, from: 0, run: 0, sp: 0 }, { k: 'steam', x: 4, y: 3, from: 0, run: 0, sp: 0 }] },
+    riders: { q: [], c: [], on: [[], [], []] }, cam: null, extra: { shape: 'square', w: 20, h: 20, t: 1 } })))).logic;
+  assert.ok(old.tr.every(t => !('style' in t)));
+  const g = L.createGame({ w: 20, h: 20 }); g.load(old, { fixed: false });
+  assert.deepEqual(g.trains.map(t => t.style), ['diesel', 'express', 'steam']);
+  assert.deepEqual(g.trains.map(t => t.kind), ['diesel', 'fast', 'steam']);
+});
+test('기차별 종류: 한 기차만 바꾸면 다른 기차는 그대로, 인자 없으면 전체', () => {
+  const L = createRequire(import.meta.url)('../js/logic.js');
+  const g = L.createGame({ w: 30, h: 30 });
+  for (let i = 0; i < 8; i++) g.place(5 + i, 5, 'straight', 0);
+  g.addTrain({ x: 6, y: 5 }); g.addTrain({ x: 10, y: 5 });
+  assert.equal(g.setTrainStyle('express', 1), true);
+  assert.deepEqual(g.trains.map(t => t.style), [g.trains[0].style, 'express']);
+  assert.notEqual(g.trains[0].style, 'express');
+  g.setTrainStyle('diesel');
+  assert.deepEqual(g.trains.map(t => t.style), ['diesel', 'diesel']);
+});
+
 if (failed) { console.log(failed + '개 실패'); process.exit(1); }
 console.log('모두 통과');

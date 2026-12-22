@@ -43,6 +43,13 @@
   var TUTORIAL_AUTO_MS = 700;    // 자유 놀이 첫 진입 후 스포트라이트 튜토리얼 자동 시작 대기(ms)
   // 길게 누르기 판정 시간과 끌기 임계값(px)은 TrainInput 위쪽 상수(LONG_MS 600, MOVE_PX 10)를 쓴다. 여기서 따로 재지 않는다.
   var ROTATE_TOOL_TYPES = { station: 1, grandStation: 1, tunnel: 1 };
+  var PICK_TAP_PAD_PX = 14;      // 시작역 고리 둘레 이만큼까지 탭으로 친다(아이 손가락)
+  var PICK_FIT_MS = 400;         // 기차 추가 때 전체 보기로 줌아웃하는 시간
+  var TRAIN_MENU_STYLES = [      // 기차 길게 누르기 메뉴의 종류 표(순서대로 표시). 종류를 더하려면 한 줄 + sim.js의 STYLES
+    { id: 'steam', img: './assets/train-engine.png', label: '\uc99d\uae30' },
+    { id: 'express', img: './assets/train-express.png', label: '\uae09\ud589' },
+    { id: 'diesel', img: './assets/train-diesel.png', label: '\ub514\uc824' }
+  ];
   var STRUCT_TYPES = { station: 1, grandStation: 1, tunnel: 1, house: 1, tree: 1, pond: 1 };
 
   // ---- 표: 이벤트 -> 소리 (데이터로 더한다) ----
@@ -67,7 +74,11 @@
     hudBusyObj: { busy: false }, lastHudBusy: false,
     followTarget: { x: 0, y: 0, hx: 0, hy: 0 },
     hold: null,      // 길게 누른 기물 {st, gx, gy(누른 칸), toX, toY(놓일 칸), ok, moving, box{x,y,t,r}}
-    objMenu: null, menuDismissedOnDown: false, lastEditAt: -1e9
+    objMenu: null, menuDismissedOnDown: false, lastEditAt: -1e9,
+    trainHold: -1,   // 길게 누르는 중인 기차 번호(떼면 메뉴)
+    followIdx: 0,    // 따라가는 기차 번호(화면 상태, 저장 안 함)
+    selTrain: -1,    // 길게 눌러 고른 기차 번호(-1이면 없음). HUD 종류 버튼이 이 기차만 바꾼다
+    pick: null       // 기차 추가 중 시작역 고르기 {list:[{x,y,left,top,width,height(px)}], prevCam}
   };
   var canvas = null;
   var sceneTrains = [];
@@ -138,6 +149,7 @@
       }
       TrainTutorial.reposition();
     }
+    refreshPick();      // 시작역 고르기 고리도 카메라를 따라간다
   }
 
   function resize() {
@@ -158,7 +170,8 @@
   function syncHud() {
     var h = S.hudState, run = !!S.game.running, undo = !!S.game.canUndo(), redo = !!(S.game.canRedo && S.game.canRedo());
     var fol = !!(S.view && S.view.isFollowing()), lay;
-    var trStyle = (S.game.trains[0] && S.game.trains[0].style) || 'steam';
+    var selI = selectedTrain();
+    var trStyle = (S.game.trains[selI] && S.game.trains[selI].style) || 'steam';
     var trCount = S.game.trainCount ? S.game.trainCount() : S.game.trains.length;
     if (h.running === run && h.canUndo === undo && h.canRedo === redo && h.tool === S.tool && h.piece === S.piece &&
         h.hand === S.hand && h.following === fol && h.train === trStyle && h.trainCount === trCount) { return; }
@@ -470,23 +483,17 @@
   }
 
   function openObjMenu(st) {
-    var host = $('hudRoot') || document.body;
-    var menu = document.createElement('div');
+    var menu = newMenuEl();
     var box = structBox(S.game, st);
     var pCenter = S.view.toScreen(box.cx, box.cy), cxPx = pCenter.x;
     var pTop = S.view.toScreen(box.cx, box.minY), topPx = pTop.y;
     var pBot = S.view.toScreen(box.cx, box.maxY + 1), botPx = pBot.y;
-    var lay = TrainHud.layout(S.w, S.h);
-    var mw, mh, minL, maxL, minT, maxT, left, top;
     var rule = S.mis ? TrainMissions.cellRule(S.mis.m, st.x, st.y) : null;
     var kinds = S.game.structureMenu(st.x, st.y);   // 기찻길 위 기물은 방향이 정해져 있어 회전 없음
     var rotSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65 6.35A7.95 7.95 0 0012 4a8 8 0 108 8h-2a6 6 0 11-1.76-4.24L14 10h6V4l-2.35 2.35z" fill="currentColor"/></svg>';
     var delSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7h12l-1 13a2 2 0 01-2 1.8H9A2 2 0 017 20L6 7zm3-4h6l1 2h4v2H4V5h4l1-2z" fill="currentColor"/></svg>';
 
     closeObjMenu();
-    menu.className = 'pl-obj-menu';
-    menu.setAttribute('role', 'toolbar');
-    menu.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
 
     if (kinds.indexOf('rotate') >= 0) {
       menu.appendChild(makeMenuBtn('pl-obj-rot', '\ud68c\uc804', rotSvg, function () {
@@ -524,6 +531,15 @@
     }
 
     if (!menu.firstChild) { return; }
+    showObjMenu(menu, cxPx, topPx, botPx);
+    S.objMenu = { el: menu, st: st };
+    wake();
+  }
+
+  // 메뉴를 화면에 붙이고 대상(가로 가운데 cxPx, 위 topPx, 아래 botPx) 위쪽에 놓는다. 자리가 없으면 아래쪽. 왜: 기물 메뉴와 기차 메뉴가 같은 배치를 쓴다
+  function showObjMenu(menu, cxPx, topPx, botPx) {
+    var host = $('hudRoot') || document.body, lay = TrainHud.layout(S.w, S.h);
+    var mw, mh, minL, maxL, minT, maxT, left, top;
     host.appendChild(menu);
     mw = menu.offsetWidth || 168;
     mh = menu.offsetHeight || 60;
@@ -537,7 +553,46 @@
     top = Math.max(minT, Math.min(maxT, top));
     menu.style.left = left + 'px';
     menu.style.top = top + 'px';
-    S.objMenu = { el: menu, st: st };
+  }
+
+  // ---- 기차 길게 누르기 메뉴: [따라가기] + 종류 고르기(그 기차만 바뀜) ----
+  function newMenuEl() {
+    var menu = document.createElement('div');
+    menu.className = 'pl-obj-menu';
+    menu.setAttribute('role', 'toolbar');
+    menu.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+    return menu;
+  }
+
+  function startFollow(i) { S.followIdx = i; S.view.setFollowing(true); }
+
+  function toggleFollow(i) {
+    if (S.view.isFollowing() && S.followIdx === i) { S.view.setFollowing(false); return; }
+    if (S.game.pose(i)) { startFollow(i); }
+  }
+
+  function chooseTrainStyle(i, styleId) {
+    if (S.game.setTrainStyle(styleId, i)) { TrainSound.play(WHISTLE[S.game.trains[i].kind] || 'whistle'); S.sched.markMinor(); }
+  }
+
+  function openTrainMenu(i) {
+    var menu = newMenuEl(), p = S.game.pose(i), s, z = S.view.camera()[2], cur = S.game.trains[i] && S.game.trains[i].style;
+    var folSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="M12 1v5M12 18v5M1 12h5M18 12h5" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>';
+    closeObjMenu();
+    if (!p) { return; }
+    S.selTrain = i;
+    menu.appendChild(makeMenuBtn('pl-obj-rot' + (S.view.isFollowing() && S.followIdx === i ? ' pl-obj-cur' : ''), '\ub530\ub77c\uac00\uae30', folSvg, function () {
+      closeObjMenu(); toggleFollow(i); TrainSound.play('tap'); syncHud(); wake();
+    }));
+    TRAIN_MENU_STYLES.forEach(function (k) {
+      var b = makeMenuBtn('pl-obj-kind' + (cur === k.id ? ' pl-obj-cur' : ''), k.label, '<img src="' + k.img + '" alt="">', function () {
+        closeObjMenu(); chooseTrainStyle(i, k.id); syncHud(); wake();
+      });
+      menu.appendChild(b);
+    });
+    s = S.view.toScreen(p.x, p.y);
+    showObjMenu(menu, s.x, s.y - 0.5 * z, s.y + 0.5 * z);
+    S.objMenu = { el: menu, st: null, train: i };
     wake();
   }
 
@@ -557,7 +612,9 @@
   function onLong(g) {
     var st;
     S.hold = null; S.menuDismissedOnDown = false;
-    if (!S.opened || !S.game || S.game.stroking() || S.drag.mode !== 'none') { return; }
+    if (!S.opened || !S.game || S.game.stroking() || S.drag.mode !== 'none' || S.pick) { return; }
+    S.trainHold = S.tool === 'erase' ? -1 : trainAt(g.x, g.y);
+    if (S.trainHold >= 0) { clearEndDrag(); TrainSound.play('tap'); return; }
     st = structureForHold(g);
     if (!st) { return; }
     S.hold = { st: st, gx: st.gx, gy: st.gy, toX: st.x, toY: st.y, ok: true, moving: false, box: { x: st.x, y: st.y, t: st.t, r: st.r } };
@@ -566,8 +623,9 @@
   }
 
   function onLongEnd(g) {
-    var h = S.hold, st;
-    S.hold = null;
+    var h = S.hold, st, ti = S.trainHold;
+    S.hold = null; S.trainHold = -1;
+    if (ti >= 0) { if (!g.cancelled) { openTrainMenu(ti); } return; }
     if (!h || g.cancelled) { return; }
     st = h.st;
     openObjMenu(st);
@@ -691,6 +749,8 @@
   function onTap(g, tMs) {
     var t = S.tool === 'erase' ? -1 : trainAt(g.x, g.y), c, cx, cy, sw;
     if (S.menuDismissedOnDown) { S.menuDismissedOnDown = false; return; }
+    if (S.pick) { pickTap(g); return; }
+    if (t < 0) { S.selTrain = -1; }
     if (!S.hand && S.view.camera()[2] < MIN_DRAW_Z) { zoomInto(g.x, g.y); return; }
     if (t >= 0) { tapTrain(t, tMs); return; }
     c = S.view.toCell(g.x, g.y); cx = Math.floor(c.x); cy = Math.floor(c.y);   // toCell은 재사용 객체라 switchNear가 덮어쓰기 전에 정수로 꺼낸다
@@ -705,9 +765,10 @@
 
   function onDragStart(g) {
     var d = S.drag, c, hitEnd;
-    S.menuDismissedOnDown = false;
+    S.menuDismissedOnDown = false; S.trainHold = -1;
     closeObjMenu();
     clearEndDrag();
+    if (S.pick) { S.view.touchStart(); S.view.pan(g.x - g.x0, g.y - g.y0); d.mode = 'pan'; d.x = g.x; d.y = g.y; return; }   // 고르는 중에도 끌어서 볼 수 있다
     if (S.hold && g.afterLong) { S.hold.moving = true; S.view.touchStart(); d.mode = 'hold'; updateHold(g); return; }
     S.hold = null;
     hitEnd = openEndNear(g.x0, g.y0);
@@ -794,7 +855,7 @@
     var p = S.game.pose(0);
     if (!p) { TrainHud.shake('goTrain'); return; }
     if (S.view.isFollowing()) { S.view.setFollowing(false); return; }
-    if (tMs - S.lastGoTrainMs < GO_TRAIN_FOLLOW_MS) { S.view.setFollowing(true); return; }
+    if (tMs - S.lastGoTrainMs < GO_TRAIN_FOLLOW_MS) { startFollow(0); return; }
     S.lastGoTrainMs = tMs;
     S.view.goToTrain(p.x, p.y);
   }
@@ -819,6 +880,80 @@
     if (!S.game.startTrain()) { TrainHud.shake('go'); }
   }
 
+  function selectedTrain() {     // 길게 눌러 고른 기차 번호, 없거나 사라졌으면 0
+    return S.selTrain >= 0 && S.selTrain < S.game.trains.length ? S.selTrain : 0;
+  }
+
+  // ---- 기차 추가: 줌아웃하고 시작할 수 있는 역에 고리를 띄워 하나 고르게 한다 ----
+  function pickCandidates() {      // 기차가 서 있지 않은 역 [{x, y, left, top, width, height}]
+    var sts = S.game.stations(), out = [], i;
+    for (i = 0; i < sts.length; i++) {
+      if (S.game.occupied && S.game.occupied(sts[i].x, sts[i].y)) { continue; }
+      out.push({ x: sts[i].x, y: sts[i].y, left: 0, top: 0, width: 0, height: 0 });
+    }
+    return out;
+  }
+
+  function placePickRect(c) {      // 역 칸(큰 역은 여러 칸)을 감싸는 화면 사각형을 c에 쓴다
+    var fp = (S.game.footprintOf && S.game.footprintOf(c.x, c.y)) || [{ x: c.x, y: c.y }], i, a, b;
+    var x0 = c.x, y0 = c.y, x1 = c.x, y1 = c.y;
+    for (i = 0; i < fp.length; i++) {
+      x0 = Math.min(x0, fp[i].x); x1 = Math.max(x1, fp[i].x); y0 = Math.min(y0, fp[i].y); y1 = Math.max(y1, fp[i].y);
+    }
+    a = S.view.toScreen(x0, y0); c.left = a.x; c.top = a.y;
+    b = S.view.toScreen(x1 + 1, y1 + 1); c.width = b.x - c.left; c.height = b.y - c.top;
+  }
+
+  function refreshPick() {
+    var i;
+    if (!S.pick || !window.TrainTutorial) { return; }
+    for (i = 0; i < S.pick.list.length; i++) { placePickRect(S.pick.list[i]); }
+    TrainTutorial.spotlight(S.pick.list, function () { cancelPick(true); });
+  }
+
+  function cancelPick(restoreCam) {
+    var cam;
+    if (!S.pick) { return; }
+    cam = S.pick.prevCam; S.pick = null;
+    if (window.TrainTutorial) { TrainTutorial.spotlightOff(); }
+    if (restoreCam && S.view) { S.view.goTo(cam[0], cam[1], PICK_FIT_MS, cam[2]); }
+    wake();
+  }
+
+  function startAddPick() {
+    var list, b;
+    if (S.pick) { cancelPick(true); return; }
+    list = pickCandidates();
+    if (!list.length || S.game.trainCount() >= TrainSim.MAX_TRAINS) { TrainHud.shake('addTrain'); TrainSound.play('nope'); return; }   // 시작역이 없으면 추가하지 않는다
+    if (window.TrainTutorial) { TrainTutorial.stop(); }
+    TrainHud.collapse();      // 열려 있던 기차 묶음 창이 고리를 가리지 않게
+    S.pick = { list: list, prevCam: S.view.camera().slice() };
+    b = cellBounds();
+    if (b) { S.view.fit(b.x0, b.y0, b.x1, b.y1); }
+    refreshPick();
+    TrainSound.play('tap');
+  }
+
+  function commitPick(c) {      // 고른 역에서 새 기차가 출발한다
+    var style = (S.game.trains[0] && S.game.trains[0].style) || 'steam', idx;
+    cancelPick(false);
+    idx = S.game.addTrain({ x: c.x, y: c.y, style: style, run: true });
+    if (idx < 0) { TrainHud.shake('addTrain'); TrainSound.play('nope'); return; }
+    TrainSound.play(WHISTLE[(S.game.trains[idx] && S.game.trains[idx].kind) || 'steam'] || 'whistle');
+    TrainReact.react('station', 'tap', { x: c.x + 0.5, y: c.y + 0.5 }, nowMs(), 'st' + c.x + ',' + c.y);
+  }
+
+  function pickTap(g) {      // 고리 안(둘레 PICK_TAP_PAD_PX 포함)을 톡하면 그 역, 바깥을 톡하면 취소
+    var i, c, best = null, bestD = 1e9, cx, cy, d;
+    for (i = 0; i < S.pick.list.length; i++) {
+      c = S.pick.list[i];
+      if (g.x < c.left - PICK_TAP_PAD_PX || g.x > c.left + c.width + PICK_TAP_PAD_PX || g.y < c.top - PICK_TAP_PAD_PX || g.y > c.top + c.height + PICK_TAP_PAD_PX) { continue; }
+      cx = c.left + c.width * 0.5; cy = c.top + c.height * 0.5; d = (g.x - cx) * (g.x - cx) + (g.y - cy) * (g.y - cy);
+      if (d < bestD) { bestD = d; best = c; }
+    }
+    if (best) { commitPick(best); } else { cancelPick(true); }
+  }
+
   function eachTrain(fn) { var i; for (i = 0; i < S.game.trains.length; i++) { fn(i); } }
 
   function setSound(bits) {
@@ -838,18 +973,13 @@
     undo: function () { if (!S.game.undo()) { TrainHud.shake('undo'); } },
     redo: function () { if (!S.game.redo || !S.game.redo()) { TrainHud.shake('redo'); } },
     deco: function (a) { if (a) { chooseTool('piece'); S.piece = a; } },
-    train: function (a) {
+    train: function (a) {      // 길게 눌러 고른 기차가 있으면 그 기차만, 없으면 모든 기차
       var style = a === 'fast' ? 'express' : (a || 'steam');
-      if (S.game.setTrainStyle) { S.game.setTrainStyle(style); }
-      else { eachTrain(function (i) { S.game.setKind(i, a); }); }
+      if (S.selTrain >= 0 && S.selTrain < S.game.trains.length) { S.game.setTrainStyle(style, S.selTrain); }
+      else { S.game.setTrainStyle(style); }
       TrainSound.play('tap');
     },
-    addTrain: function () {
-      var curStyle = (S.game.trains[0] && S.game.trains[0].style) || 'steam';
-      var idx = S.game.addTrain ? S.game.addTrain({ style: curStyle, run: !!S.game.running }) : -1;
-      if (idx < 0) { TrainHud.shake('addTrain'); TrainSound.play('nope'); return; }
-      TrainSound.play(WHISTLE[(S.game.trains[idx] && S.game.trains[idx].kind) || 'steam'] || 'whistle');
-    },
+    addTrain: function () { startAddPick(); },
     removeTrain: function () {
       if (!S.game.removeTrain || S.game.trainCount() <= 1 || !S.game.removeTrain()) {
         TrainHud.shake('removeTrain'); TrainSound.play('nope'); return;
@@ -865,9 +995,9 @@
       if (window.TrainTutorial) { TrainTutorial.notify('horn'); }
     },
     follow: function () {
-      var on = !S.view.isFollowing();
-      if (on && !S.game.pose(0)) { TrainHud.shake('follow'); return; }
-      S.view.setFollowing(on);
+      var on = !S.view.isFollowing(), i = selectedTrain();
+      if (on && !S.game.pose(i)) { TrainHud.shake('follow'); return; }
+      if (on) { startFollow(i); } else { S.view.setFollowing(false); }
     },
     go: function () {
       toggleGo();
@@ -879,7 +1009,8 @@
 
   function onCommand(name, arg) {
     var fn = COMMANDS[name];
-    closeObjMenu(); S.hold = null;
+    closeObjMenu(); S.hold = null; S.trainHold = -1;
+    if (S.pick) { cancelPick(true); if (name === 'addTrain') { return; } }
     if (fn && S.opened && !TrainQuizUi.isOpen()) { fn(arg, nowMs()); processEvents(nowMs()); syncHud(); wake(); }
   }
 
@@ -893,7 +1024,8 @@
   function followTrain() {
     var p, ft = S.followTarget;
     if (!S.view.isFollowing()) { return false; }
-    p = S.game.pose(0);
+    if (S.followIdx >= S.game.trains.length) { S.view.setFollowing(false); return false; }
+    p = S.game.pose(S.followIdx);
     if (!p) { return S.view.follow(null); }
     ft.x = p.x; ft.y = p.y; ft.hx = Math.cos(p.angle); ft.hy = Math.sin(p.angle);
     return S.view.follow(ft);
@@ -940,6 +1072,7 @@
     updateMarks(tMs);
     viewMoved = S.view.update(dtMs);
     viewMoved = followTrain() || viewMoved;
+    if (S.pick && (viewMoved || S.view.isMoving())) { refreshPick(); }
     if (window.TrainTutorial && TrainTutorial.isActive && TrainTutorial.isActive()) {
       cam = S.view.camera();
       if (viewMoved || S.view.isMoving() || cam[0] !== S.tutCamX || cam[1] !== S.tutCamY || cam[2] !== S.tutCamZ) {
@@ -1178,6 +1311,7 @@
     initOnce();
     if (S.tutTimer) { clearTimeout(S.tutTimer); S.tutTimer = 0; }
     if (window.TrainTutorial) { TrainTutorial.stop(); }
+    cancelPick(false); S.selTrain = -1; S.followIdx = 0; S.trainHold = -1;
     endMission(); clearMarks(); closeObjMenu(); S.hold = null; S.menuDismissedOnDown = false;
     S.store = opt.store; S.slot = opt.slot; S.onHome = opt.onHome || null;
     S.tool = drawOn() ? 'draw' : 'piece'; S.piece = 'smart'; S.hand = false; S.dir = 1; S.chugOn = false; clearEndDrag(); S.stationIdx = -1;   // 도구 상태는 저장하지 않으니 옛 선 긋기 상태가 와도 스마트 조각 놓기로 시작
@@ -1215,7 +1349,7 @@
   function pause() {
     if (!S.opened) { return; }
     TrainQuizUi.close();
-    closeObjMenu(); S.hold = null;
+    closeObjMenu(); S.hold = null; cancelPick(false);
     if (S.game.stroking()) { S.game.strokeEnd(); S.sched.markTrack(); }
     clearEndDrag(); S.input.cancelAll();
     S.sched.flush();

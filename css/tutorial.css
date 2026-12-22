@@ -408,3 +408,23 @@
     animation: none !important;
   }
 }
+
+/* 여러 곳 강조(spotlight): 말풍선, 손, 5단계 고리는 숨기고 고리 여러 개와 취소 버튼만 보인다 */
+.tt-layer.tt-spot .tt-bubble,
+.tt-layer.tt-spot .tt-hand,
+.tt-layer.tt-spot .tt-ghost-hand,
+.tt-layer.tt-spot #tt-ring {
+  display: none;
+}
+.tt-spot-cancel {
+  position: fixed;
+  left: 50%;
+  top: 64px;
+  margin-left: -36px;
+  width: 72px;
+  min-height: 56px;
+  height: 56px;
+  font-size: 28px;
+  line-height: 52px;
+  z-index: 2;
+}
