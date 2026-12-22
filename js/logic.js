@@ -9,7 +9,7 @@
 
    game 공개 함수(기존 100% 하위 호환 + M2 신규):
      선로 편집: strokeStart/strokeTo/strokeEnd/strokeCancel/stroking, place, tapPiece, rotate, erase, clear, setStation
-     기물 편집: structureAt(x, y), rotateStructure(x, y), moveStructure(fromX, fromY, toX, toY), canMoveStructure(같은 인자, 판을 안 바꿈), removeStructure(x, y)
+     기물 편집: structureAt(x, y), rotateStructure(x, y), moveStructure(fromX, fromY, toX, toY), canMoveStructure(같은 인자, 판을 안 바꿈), moveStructureRotation(같은 인자, 이동 뒤 방향 0/1, 불가 -1), removeStructure(x, y)
      되돌리기/다시하기: undo(), canUndo(), redo(), canRedo()
      스마트 배치/끝점: smartPlace(x, y, opt?), openEnds(), previewPath(end, toX, toY, opt?), commitPath(end, toX, toY, opt?)
      읽기: get, connected, geometry, eachPiece, eachIn, component, stations, stationZone, stationAtTrack, stationComponents, stationTheme, occupied, footprint, footprintOf, ownerOf, auxAt, underAt, version, dirty
@@ -857,9 +857,33 @@
     };
 
     /* 기물 한 개를 (toX,toY)로 옮기는 변경을 change에 기록하며 적용한다. 놓을 수 없으면 되돌리고 true(중단)를 돌려준다. */
+    /* 도착 자리의 기찻길 축(0 가로, 1 세로)을 찾는다. 앞쪽 칸(닻 칸)의 직선이 우선, 없으면 두 방향 발자국과
+       방향 끝 이웃 칸의 직선 축이 모두 같을 때만 그 축. 없거나 엇갈리면 -1. 옮기는 기물은 이미 판에서 빠진 상태여야 한다. */
+    function railAxisAtDest(st, toX, toY) {
+      var dp = board.get(toX, toY), seen = -1, r, k, c, fp, p, nb, minX, maxX, minY, maxY;
+      if (dp && (dp.t === 'straight' || dp.t === 'mu')) { return dp.r % 2; }
+      for (r = 0; r < 2; r++) {
+        fp = board.footprint(toX, toY, st.t, r); minX = 1e9; maxX = -1e9; minY = 1e9; maxY = -1e9;
+        for (k = 0; k < fp.length; k++) {
+          c = fp[k]; minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x); minY = Math.min(minY, c.y); maxY = Math.max(maxY, c.y);
+        }
+        nb = r === 1 ? [[toX, minY - 1], [toX, maxY + 1]] : [[minX - 1, toY], [maxX + 1, toY]];
+        for (k = 0; k < fp.length + 2; k++) {
+          c = k < fp.length ? fp[k] : { x: nb[k - fp.length][0], y: nb[k - fp.length][1] };
+          if (!board.inside(c.x, c.y)) { continue; }
+          p = board.get(c.x, c.y);
+          if (!p || (p.t !== 'straight' && p.t !== 'mu')) { continue; }
+          if (k >= fp.length && p.r % 2 !== r) { continue; }   // 끝 이웃 칸은 이어지는 방향일 때만
+          if (seen >= 0 && seen !== p.r % 2) { return -1; }
+          seen = p.r % 2;
+        }
+      }
+      return seen;
+    }
+
     function applyStructureMove(st, toX, toY) {
       var p = board.get(st.x, st.y), oldFx = board.isFixed(st.x, st.y), oldUnder = board.underAt(st.x, st.y);
-      var destP, destFx, targetR;
+      var destP, destFx, targetR, axis;
       releaseOwnedAux(st.x, st.y);
       if (oldUnder) {
         put(st.x, st.y, board.makePiece(oldUnder.t, oldUnder.r, null), oldUnder.fx, null);
@@ -871,7 +895,8 @@
       destFx = board.isFixed(toX, toY);
       if (board.isMulti(st.t)) {
         if (destP && destP.t !== 'straight' && destP.t !== 'mu') { restoreSaved(change); return true; }
-        targetR = destP ? (destP.r % 2) : st.r;
+        axis = st.rotatable ? railAxisAtDest(st, toX, toY) : -1;
+        targetR = axis >= 0 ? axis : (destP ? (destP.r % 2) : st.r);
         if (!board.canPlaceFootprint(toX, toY, st.t, targetR, -1)) { restoreSaved(change); return true; }
         if (destP) { setUnderCell(toX, toY, { t: destP.t, r: destP.r % 2, fx: destFx }); }
         put(toX, toY, board.makePiece(st.t, targetR, p), oldFx, null);
@@ -900,16 +925,27 @@
     };
 
     /* 기물이 (toX,toY)로 옮겨질 수 있나. 판은 바꾸지 않는다(적용해 보고 되돌림, version도 복원). 개수 부족은 보지 않는다. */
-    game.canMoveStructure = function (fromX, fromY, toX, toY) {
-      var st = movableStructure(fromX, fromY, toX, toY), aborted, ver = game.version;
-      if (!st) { return false; }
+    /* 적용해 보고 되돌린다. 놓을 수 있으면 놓였을 방향(0 가로, 1 세로), 아니면 -1. */
+    function trialMove(fromX, fromY, toX, toY) {
+      var st = movableStructure(fromX, fromY, toX, toY), aborted, ver = game.version, r = -1, p;
+      if (!st) { return -1; }
       game.strokeEnd();
       change = {};
       aborted = applyStructureMove(st, toX, toY);
-      if (!aborted) { restoreSaved(change); }
+      if (!aborted) { p = board.get(toX, toY); r = p ? p.r % 2 : st.r % 2; restoreSaved(change); }
       change = null;
       game.version = ver;
-      return !aborted;
+      return r;
+    }
+
+    game.canMoveStructure = function (fromX, fromY, toX, toY) {
+      return trialMove(fromX, fromY, toX, toY) >= 0;
+    };
+
+    /* 이동 뒤 기물 방향: 도착 자리 기찻길이 가로면 0, 세로면 1, 기찻길이 없으면 현재 방향 유지.
+       놓을 수 없거나 옮길 기물이 없으면 -1. 판은 바꾸지 않는다. canMoveStructure/moveStructure와 같은 결과를 쓴다. */
+    game.moveStructureRotation = function (fromX, fromY, toX, toY) {
+      return trialMove(fromX, fromY, toX, toY);
     };
 
     /* 기물 아래나 둘레(방향 끝 이웃 칸)에 선로가 있어 방향이 이미 정해졌나. */

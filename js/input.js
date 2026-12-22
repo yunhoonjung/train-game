@@ -8,7 +8,7 @@ DOM은 attach()에서만 쓴다. feed()는 가짜 이벤트로 Node에서 시험
   inp.cancelAll() -> 손짓 배열       // 화면이 숨겨질 때 등. 진행 중인 손짓을 취소로 끝낸다
   inp.attach(el, onGestures)         // 브라우저 전용. 포인터 이벤트를 feed에 넘기고 결과를 onGestures(배열)로 준다
   inp.activeCount() -> 판에 닿아 있고 무시되지 않는 손가락 수
-옵션 secondAnytime(): 이동 전용 모드에서 true. 끌기 중 둘째 손가락이 150ms 뒤에 닿아도 두 손가락(확대/이동)으로 넘어간다. 기본 false.
+옵션 secondAnytime(): 이동 전용 모드에서 true. 쥔 손가락이 아닌 둘째 손가락이 닿는 즉시 두 손가락(확대/이동)으로 넘어간다(끌기 중 150ms 뒤에 닿아도). 기본 false.
 옵션 dragIsTiny(): 긋기를 시작한 직후 바뀐 칸이 1개 이하이면 true(SPEC 2-3 6번). 기본은 항상 true.
 
 손짓(배열 원소, 좌표 px, 시각 ms):
@@ -137,11 +137,21 @@ DOM은 attach()에서만 쓴다. feed()는 가짜 이벤트로 Node에서 시험
           emit({ type: 'dragCancel', id: other.id, reason: 'second' });
           other.state = 'pending'; other.x0 = other.x; other.y0 = other.y; other.t0 = ev.t;
           other.maxMove = 0; other.noTap = true; other.edge = false;
-          newFinger(ev, 'pending');
+          startTwoNowIfFirst(other, newFinger(ev, 'pending'), ev.t);
         } else { newFinger(ev, 'ignored'); }
         return;
       }
-      newFinger(ev, 'pending');
+      var f = newFinger(ev, 'pending');
+      if (n === 1 && other.state === 'pending') { startTwoNowIfFirst(other, f, ev.t); }
+    }
+
+    // 이동 전용 모드(secondAnytime)에서는 쥔 손가락이 아닌 둘째 손가락이 닿는 순간 두 손가락으로 정한다.
+    // 2-3의 5번(한쪽 가만히 + 다른 쪽 긋기)을 기다리면 한 손가락을 고정한 확대가 끌기로 빠지기 때문이다.
+    // 기준 자리를 지금 자리로 옮겨 닿기 전 흔들림이 화면을 움직이지 않게 하고, 길게/톡은 일어나지 않는다(state가 two).
+    function startTwoNowIfFirst(a, b, t) {
+      if (a.edge || b.edge || !secondAnytime()) { return; }
+      a.x0 = a.x; a.y0 = a.y; b.x0 = b.x; b.y0 = b.y;
+      startTwo(a, b, t);
     }
 
     // ---- 손가락이 움직임

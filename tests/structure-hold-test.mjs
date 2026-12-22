@@ -70,5 +70,31 @@ test('structureMenu: 옆 칸 선로가 이어지면(둘레) 회전 없음', () =
   const a = g.structureMenu(5, 5).slice(); g.place(7, 5, 'straight', 0);
   assert.deepEqual(a, ['rotate', 'erase']); assert.deepEqual(g.structureMenu(5, 5), ['erase']);
 });
+const rails = (g, x, y, r, n) => { for (let i = 0; i < n; i++) { g.place(r ? x : x + i, r ? y + i : y, 'straight', r); } };
+test('자동 회전: 가로 레일 자리로 옮기면 가로(세로 역도 대형역도)', () => {
+  const g = make(); rails(g, 20, 20, 0, 6); g.place(5, 5, 'station', 1); g.place(5, 12, 'grandStation', 1);
+  assert.equal(g.moveStructureRotation(5, 12, 20, 20), 0);
+  assert.equal(g.moveStructureRotation(5, 5, 21, 20), 0);
+  assert.equal(g.canMoveStructure(5, 5, 21, 20), true);
+  assert.equal(g.moveStructure(5, 5, 21, 20), true); assert.equal(g.structureAt(21, 20).r % 2, 0);
+});
+test('자동 회전: 세로 레일 자리로 옮기면 세로', () => {
+  const g = make(); rails(g, 30, 10, 1, 6); g.place(5, 5, 'station', 0);
+  assert.equal(g.moveStructureRotation(5, 5, 30, 11), 1);
+  assert.equal(g.moveStructure(5, 5, 30, 11), true); assert.equal(g.structureAt(30, 11).r % 2, 1);
+  assert.equal(g.structureAt(30, 12).t, 'station');
+});
+test('자동 회전: 앞 칸이 비고 둘째 칸만 레일이어도 따라간다', () => {
+  const g = make(); rails(g, 30, 10, 1, 6); g.place(5, 5, 'station', 0);
+  assert.equal(g.moveStructureRotation(5, 5, 29, 11), 1, '옆 칸에 세로 레일(발자국 안은 아님) -> 현재 유지 또는 세로');
+});
+test('자동 회전: 빈 자리는 현재 방향 유지, 불가능하면 -1, 판 불변', () => {
+  const g = make(); g.place(5, 5, 'station', 0); g.place(8, 8, 'station', 1);
+  assert.equal(g.moveStructureRotation(5, 5, 15, 15), 0);
+  assert.equal(g.moveStructureRotation(8, 8, 15, 15), 1);
+  const before = snap(g), v = g.version;
+  assert.equal(g.moveStructureRotation(5, 5, 99, 99), -1); assert.equal(g.moveStructureRotation(1, 1, 3, 3), -1);
+  assert.equal(snap(g), before); assert.equal(g.version, v);
+});
 console.log(failed ? '실패 ' + failed : '모두 통과', '(통과 ' + passed + ')');
 process.exit(failed ? 1 : 0);

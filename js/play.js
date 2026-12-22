@@ -577,9 +577,12 @@
   function updateHold(g) {
     var h = S.hold, c = S.view.toCell(g.x, g.y);
     h.toX = h.st.x + Math.floor(c.x) - h.gx; h.toY = h.st.y + Math.floor(c.y) - h.gy;
-    h.ok = (h.toX === h.st.x && h.toY === h.st.y) ||
-      (!(S.mis && TrainMissions.cellRule(S.mis.m, h.toX, h.toY) === 'blocked') && S.game.canMoveStructure(h.st.x, h.st.y, h.toX, h.toY));
-    h.box.x = h.toX; h.box.y = h.toY;
+    var same = h.toX === h.st.x && h.toY === h.st.y, rot = same ? h.st.r : -1;
+    if (!same && !(S.mis && TrainMissions.cellRule(S.mis.m, h.toX, h.toY) === 'blocked')) {
+      rot = S.game.moveStructureRotation(h.st.x, h.st.y, h.toX, h.toY);   // 도착 자리 기찻길 방향으로 자동 회전한 결과(미리보기 상자도 같은 방향)
+    }
+    h.ok = same || rot >= 0;
+    h.box.x = h.toX; h.box.y = h.toY; h.box.r = rot >= 0 ? rot : h.st.r;
   }
 
   function commitHold(tMs) {

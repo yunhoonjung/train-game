@@ -961,6 +961,8 @@
           s = view.toScreen(box.cx, box.cy); px = s.x; py = s.y;
           xf = xfRef ? findXform('st' + x + ',' + y) : null;
           th = (game && game.stationTheme) ? game.stationTheme(x, y) : (it.i != null ? (it.i % 4) : -1);
+          // 레일을 먼저 그려 시설 그림이 레일 위에 오게 한다(레일이 시설을 덮지 않음)
+          drawStructRailsDynamic(c, game, src, view, z, it, box);
           if (it.t === 'grandStation') {
             if (xf) { c.save(); applyXform(c, xf, px, py, z); }
             if (ts && ts.drawObject) {
@@ -973,7 +975,6 @@
               paintStationLocal(c, z); c.restore();
             }
             if (xf) { c.restore(); }
-            drawStructRailsDynamic(c, game, src, view, z, it, box);
             grandTopList[grandTopCount++] = it;
           } else {
             if (xf) { c.save(); applyXform(c, xf, px, py, z); }
@@ -987,7 +988,6 @@
               paintStationLocal(c, z); c.restore();
             }
             if (xf) { c.restore(); }
-            drawStructRailsDynamic(c, game, src, view, z, it, box);
           }
         } else if (x >= dx0 && x <= dx1 && y >= dy0 && y <= dy1) {
           s = view.toScreen(x + 0.5, y + 0.5); px = s.x; py = s.y;
