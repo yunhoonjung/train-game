@@ -74,10 +74,11 @@
 }
 .hm-name input::-webkit-input-placeholder { color: #9c8c79; font-weight: 700; }
 .hm-name input::placeholder { color: #9c8c79; font-weight: 700; }
+/* 제작자 표시: 이름 바 밖의 별도 줄(입력값으로 오해 방지) */
 .hm-foot {
-  margin-left: 10px; flex: none;
-  color: #6d5c49; font-weight: 800; white-space: nowrap; pointer-events: none;
-  letter-spacing: 0.01em;
+  position: absolute; box-sizing: border-box; text-align: center;
+  font-weight: 700; white-space: nowrap; pointer-events: none;
+  letter-spacing: 0.02em; color: #fffaf0; text-shadow: 0 0 3px rgba(54, 40, 24, 0.95), 0 1px 3px rgba(54, 40, 24, 0.8);
 }
 
 /* ---------- 공통 크림 유리 플로팅 버튼 (.hm-btn) ---------- */

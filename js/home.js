@@ -26,7 +26,7 @@
   var LONG_MS = 800;
   var UNDO_MS = 5000;
   var NAME_MAX = 8;
-  var TITLE_DEFAULT = '기찻길 공작소', TITLE_SUFFIX = '의 기찻길', CREDIT = '효효아빠';
+  var TITLE_DEFAULT = '기찻길 공작소', TITLE_SUFFIX = '의 기찻길', CREDIT = '효효아빠', CREDIT_H = 16;
   var SLOTS = 10, SLOT_COLS = 5, MAX_PLANKS = 5;
   var SLOT_BTN = 44;
   var CARD_TRAIN_CELLS = 1.6;
@@ -248,8 +248,8 @@
     t.input.addEventListener('blur', commitName);
     t.input.addEventListener('keydown', function (e) { if (e.keyCode === 13) { t.input.blur(); } });
 
-    t.foot = make('div', 'hm-foot', t.bottomPill);
-    t.foot.textContent = CREDIT;
+    t.foot = make('div', 'hm-foot', el);
+    t.foot.textContent = '제작 · ' + CREDIT;
     S.title = t;
   }
 
@@ -300,7 +300,7 @@
 
     topY = sf.t + clamp((availH - skyReserve) * 0.06, 6, 22);
     btnY = topY + signH + clamp((availH * 0.03), 10, 22);
-    pillY = H - sf.b - pillH - (availH >= 520 ? 6 : 2);
+    pillY = H - sf.b - pillH - CREDIT_H - (availH >= 520 ? 6 : 2);
     if (btnY + btnH + 10 > pillY) {
       btnY = Math.max(topY + signH + 8, pillY - btnH - 10);
     }
@@ -322,7 +322,9 @@
     pillW = Math.min(T.nameW, availW);
     place(t.bottomPill, sf.l + (availW - pillW) / 2, pillY, pillW, pillH);
     t.input.style.fontSize = px(clamp(pillH * 0.34, 13, 17));
-    t.foot.style.fontSize = px(clamp(pillH * 0.28, 11, 14));
+    place(t.foot, sf.l, pillY + pillH + 2, availW, CREDIT_H);
+    t.foot.style.lineHeight = px(CREDIT_H);
+    t.foot.style.fontSize = px(12);
     if (t.input.value !== S.name && !S.composing && document.activeElement !== t.input) { t.input.value = S.name; }
   }
 
