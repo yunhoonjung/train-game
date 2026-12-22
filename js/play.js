@@ -577,9 +577,11 @@
   function updateHold(g) {
     var h = S.hold, c = S.view.toCell(g.x, g.y);
     h.toX = h.st.x + Math.floor(c.x) - h.gx; h.toY = h.st.y + Math.floor(c.y) - h.gy;
-    var same = h.toX === h.st.x && h.toY === h.st.y, rot = same ? h.st.r : -1;
-    if (!same && !(S.mis && TrainMissions.cellRule(S.mis.m, h.toX, h.toY) === 'blocked')) {
-      rot = S.game.moveStructureRotation(h.st.x, h.st.y, h.toX, h.toY);   // 도착 자리 기찻길 방향으로 자동 회전한 결과(미리보기 상자도 같은 방향)
+    var same = h.toX === h.st.x && h.toY === h.st.y, rot = same ? h.st.r : -1, sn;
+    if (!same) {
+      sn = S.game.snapStructureMove(h.st.x, h.st.y, h.toX, h.toY);   // 발자국 전체 기준 선로 스냅 + 자동 회전(놓기도 이 결과 좌표를 쓴다)
+      h.toX = sn.x; h.toY = sn.y; same = h.toX === h.st.x && h.toY === h.st.y;
+      rot = same ? h.st.r : (S.mis && TrainMissions.cellRule(S.mis.m, h.toX, h.toY) === 'blocked') ? -1 : sn.r;
     }
     h.ok = same || rot >= 0;
     h.box.x = h.toX; h.box.y = h.toY; h.box.r = rot >= 0 ? rot : h.st.r;

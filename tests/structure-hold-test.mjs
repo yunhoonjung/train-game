@@ -96,5 +96,69 @@ test('자동 회전: 빈 자리는 현재 방향 유지, 불가능하면 -1, 판
   assert.equal(g.moveStructureRotation(5, 5, 99, 99), -1); assert.equal(g.moveStructureRotation(1, 1, 3, 3), -1);
   assert.equal(snap(g), before); assert.equal(g.version, v);
 });
+
+test('스냅: 2칸 역, 뒤 칸만 선로에 닿는 자리(여유 2칸)도 선로로 붙는다', () => {
+  const g = make(); rails(g, 30, 10, 1, 6); g.place(5, 5, 'station', 0);
+  const s = g.snapStructureMove(5, 5, 28, 11);
+  assert.equal(s.ok, true); assert.equal(s.snapped, true);
+  assert.equal(g.moveStructure(5, 5, s.x, s.y), true);
+  const st = g.structureAt(s.x, s.y), fp = [[st.x, st.y], [st.x + (st.r ? 0 : 1), st.y + (st.r ? 1 : 0)]];
+  assert.equal(fp.some(c => c[0] === 30), true, '발자국 한 칸이 선로 열(30)에 있다'); assert.equal(st.r % 2, 1);
+});
+test('스냅: 가로 2칸 역이 세로 선로를 가로지르면 선로 칸으로 맞춰 세로로 선다', () => {
+  const g = make(); rails(g, 30, 10, 1, 6); g.place(5, 5, 'station', 0);
+  const s = g.snapStructureMove(5, 5, 29, 12); assert.equal(s.snapped, true); assert.equal(s.x, 30); assert.equal(s.r, 1);
+});
+test('스냅: 6칸 대형역, 가운데/끝 칸 어느 쪽이든 선로로 붙는다', () => {
+  const g = make(); rails(g, 10, 20, 0, 12); g.place(5, 5, 'grandStation', 0);
+  [[9, 18], [10, 22], [20, 18], [14, 22]].forEach(([x, y]) => {
+    const s = g.snapStructureMove(5, 5, x, y); assert.equal(s.ok, true, x + ',' + y);
+    assert.equal(g.canMoveStructure(5, 5, s.x, s.y), true);
+    const fp = []; for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) fp.push([s.x + (s.r ? j : i), s.y + (s.r ? i : j)]);
+    assert.equal(fp.some(c => c[1] === 20), true, x + ',' + y + ' -> ' + s.x + ',' + s.y + ' 발자국이 선로 줄(20)에 있다');
+    assert.equal(s.r, 0);
+  });
+});
+test('스냅: 터널(2칸)도 같은 규칙, 뒤 칸만 닿아도 붙고 먼 곳은 안 붙음', () => {
+  const g = make(); rails(g, 30, 10, 1, 6); g.place(5, 5, 'tunnel', 0);
+  const s = g.snapStructureMove(5, 5, 28, 11); assert.equal(s.ok, true); assert.equal(s.snapped, true);
+  assert.equal(g.moveStructure(5, 5, s.x, s.y), true);
+  const t = g.structureAt(s.x, s.y); assert.equal(t.t, 'tunnel'); assert.equal(t.r % 2, 1); assert.equal(t.x, 30);
+  const g2 = make(); rails(g2, 30, 10, 1, 6); g2.place(5, 5, 'tunnel', 0);
+  assert.equal(g2.snapStructureMove(5, 5, 20, 11).snapped, false);
+});
+test('스냅: 선로가 여유 밖이면 스냅 안 됨, 판 불변, 미리보기=놓기', () => {
+  const g = make(); rails(g, 10, 20, 0, 6); g.place(5, 5, 'grandStation', 0);
+  const before = snap(g), v = g.version, s = g.snapStructureMove(5, 5, 12, 15);
+  assert.equal(s.snapped, false); assert.equal(s.x, 12); assert.equal(s.y, 15); assert.equal(snap(g), before); assert.equal(g.version, v);
+  const s2 = g.snapStructureMove(5, 5, 11, 18); assert.equal(g.moveStructure(5, 5, s2.x, s2.y), true);
+  assert.equal(g.structureAt(s2.x, s2.y).r % 2, s2.r);
+});
+
+test('A 끝점 이음: 기물 발자국 칸 위로 끌면 그 기물의 가까운 입구로 붙는다(선로로 오인 안 함)', () => {
+  const g = make(); g.place(10, 20, 'grandStation', 0); g.place(3, 20, 'straight', 0);
+  const p = g.previewPath({ x: 3, y: 20, dir: 1 }, 11.5, 20.5, {});
+  assert.equal(p.snapped && p.snapped.kind, 'endpoint'); assert.equal(p.snapped.x, 10); assert.equal(p.snapped.dir, 3);
+  assert.equal(p.valid, true);
+  const q = g.previewPath({ x: 3, y: 20, dir: 1 }, 12.3, 21.5, {}); assert.equal(q.snapped.x, 12);
+});
+test('A 끝점 이음: 입구 반경 밖(기물 밖 먼 곳)은 붙지 않는다', () => {
+  const g = make(); g.place(10, 20, 'station', 0); g.place(3, 20, 'straight', 0);
+  const p = g.previewPath({ x: 3, y: 20, dir: 1 }, 6.5, 25.5, {}); assert.equal(p.snapped, null);
+  const q = g.previewPath({ x: 3, y: 20, dir: 1 }, 14.2, 20.5, {}); assert.equal(q.snapped, null);
+});
+test('B 새 기물: 선로 옆 빈 땅에 탭하면 선로 칸으로 스냅(역·터널·대형역 같은 규칙)', () => {
+  ['station', 'tunnel', 'grandStation'].forEach((t) => {
+    const g = make(); rails(g, 20, 10, 0, 12);
+    const sn = g.snapPlacePiece(22, 12, t); assert.equal(sn.snapped, true, t); assert.equal(sn.r, 0);
+    assert.equal(g.tapPiece(22, 12, t), true, t); assert.equal(g.structureAt(sn.x, sn.y).t, t);
+    assert.equal(sn.y, 10);
+  });
+});
+test('B 새 기물: 주변에 선로가 없으면 그 자리 그대로', () => {
+  const g = make(); rails(g, 20, 10, 0, 6);
+  const sn = g.snapPlacePiece(5, 30, 'station'); assert.equal(sn.snapped, false); assert.equal(sn.x, 5); assert.equal(sn.y, 30);
+  assert.equal(g.tapPiece(5, 30, 'station'), true); assert.equal(g.structureAt(5, 30).t, 'station');
+});
 console.log(failed ? '실패 ' + failed : '모두 통과', '(통과 ' + passed + ')');
 process.exit(failed ? 1 : 0);

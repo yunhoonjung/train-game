@@ -9,7 +9,7 @@
 
    game 공개 함수(기존 100% 하위 호환 + M2 신규):
      선로 편집: strokeStart/strokeTo/strokeEnd/strokeCancel/stroking, place, tapPiece, rotate, erase, clear, setStation
-     기물 편집: structureAt(x, y), rotateStructure(x, y), moveStructure(fromX, fromY, toX, toY), canMoveStructure(같은 인자, 판을 안 바꿈), moveStructureRotation(같은 인자, 이동 뒤 방향 0/1, 불가 -1), removeStructure(x, y)
+     기물 편집: structureAt(x, y), rotateStructure(x, y), moveStructure(fromX, fromY, toX, toY), canMoveStructure(같은 인자, 판을 안 바꿈), moveStructureRotation(같은 인자, 이동 뒤 방향 0/1, 불가 -1), snapStructureMove(같은 인자 -> {x,y,r,ok,snapped} 발자국 전체 기준 선로 스냅), snapPlacePiece(x, y, type, 새 기물 자리 스냅, tapPiece가 사용), removeStructure(x, y)
      되돌리기/다시하기: undo(), canUndo(), redo(), canRedo()
      스마트 배치/끝점: smartPlace(x, y, opt?), openEnds(), previewPath(end, toX, toY, opt?), commitPath(end, toX, toY, opt?)
      읽기: get, connected, geometry, eachPiece, eachIn, component, stations, stationZone, stationAtTrack, stationComponents, stationTheme, occupied, footprint, footprintOf, ownerOf, auxAt, underAt, version, dirty
@@ -32,6 +32,15 @@
   var MAX_EVENTS = 32;
   var STROKE_MARGIN = 0.12;
   var EPS = 1e-9;
+  var SNAP_MARGIN_CELLS = 2;   // 기물을 끌어 놓을 때 기찻길로 끌려가는 여유(칸)
+  var SNAP_OFFSETS = (function () {   // 가까운 순(거리, 그다음 위쪽/왼쪽 우선)
+    var list = [], dx, dy;
+    for (dy = -SNAP_MARGIN_CELLS; dy <= SNAP_MARGIN_CELLS; dy++) {
+      for (dx = -SNAP_MARGIN_CELLS; dx <= SNAP_MARGIN_CELLS; dx++) { if (dx || dy) { list.push([dx, dy]); } }
+    }
+    list.sort(function (a, b) { return (a[0] * a[0] + a[1] * a[1]) - (b[0] * b[0] + b[1] * b[1]) || a[1] - b[1] || a[0] - b[0]; });
+    return list;
+  })();
 
   var SHAPES = TrainBoard.SHAPES;
   var linkGeometry = TrainBoard.linkGeometry;
@@ -698,7 +707,7 @@
     };
 
     game.tapPiece = function (x, y, type) {
-      var p, sec, ownerP;
+      var p, sec, ownerP, sn;
       if (!board.inside(x, y) || !has(shape.pieces, type)) { return false; }
       sec = board.auxAt(x, y);
       if (sec) {
@@ -714,7 +723,32 @@
         if (board.isStraightLike(p)) { return placeAs('place', x, y, type, p.r % 2); }
         if (board.connectedEnds({ x: x, y: y }).length > 1) { return false; }
       }
+      if (!p && board.isMulti(type)) {
+        sn = game.snapPlacePiece(x, y, type);
+        if (sn.ok) { return game.place(sn.x, sn.y, type, sn.r); }
+      }
       return game.place(x, y, type);
+    };
+
+    /* 새로 놓을 다중 칸 기물(역·터널·대형역)의 자리를 발자국 전체 기준으로 기찻길에 붙인다. snapStructureMove와 같은 규칙(railTouches, SNAP_OFFSETS).
+       (x,y)가 빈 땅이고 주변(여유 SNAP_MARGIN_CELLS칸)에 닿는 자리가 있을 때만 {snapped:true}, 아니면 그 자리 그대로({x,y,snapped:false}).
+       반환 {x, y, r(놓을 방향, 모르면 -1), ok, snapped}. 판은 바꾸지 않는다. */
+    game.snapPlacePiece = function (x, y, type) {
+      var k, o, cx, cy, r, p, none = { x: x, y: y, r: -1, ok: false, snapped: false };
+      if (!board.inside(x, y) || !has(shape.pieces, type) || !board.isMulti(type)) { return none; }
+      if (board.get(x, y) || board.auxAt(x, y)) { return none; }
+      for (k = -1; k < SNAP_OFFSETS.length; k++) {
+        o = k < 0 ? [0, 0] : SNAP_OFFSETS[k]; cx = x + o[0]; cy = y + o[1];
+        if (!board.inside(cx, cy) || board.auxAt(cx, cy)) { continue; }
+        p = board.get(cx, cy);
+        for (r = 0; r < 2; r++) {
+          if (p && !((p.t === 'straight' || p.t === 'mu') && p.r % 2 === r)) { continue; }
+          if (board.canPlaceFootprint(cx, cy, type, r, -1) && railTouches(type, cx, cy, r)) {
+            return { x: cx, y: cy, r: r, ok: true, snapped: k >= 0 };
+          }
+        }
+      }
+      return none;
     };
 
     /* 스마트 1탭 자동연결 (HMI_REDESIGN 2-3 B).
@@ -881,9 +915,27 @@
       return seen;
     }
 
+    /* 최종 방향 r로 놓은 발자국(board.js fp 기준, 종류 무관)의 어느 칸이든 같은 축 직선 선로 위이거나 방향 끝 이웃 칸이 같은 축 선로인가. */
+    function railTouches(t, x, y, r) {
+      var fp = board.footprint(x, y, t, r), cells = fp.slice(), k, c, p, minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+      for (k = 0; k < fp.length; k++) {
+        minX = Math.min(minX, fp[k].x); maxX = Math.max(maxX, fp[k].x); minY = Math.min(minY, fp[k].y); maxY = Math.max(maxY, fp[k].y);
+      }
+      if (r % 2 === 1) { cells.push({ x: x, y: minY - 1 }, { x: x, y: maxY + 1 }); } else { cells.push({ x: minX - 1, y: y }, { x: maxX + 1, y: y }); }
+      for (k = 0; k < cells.length; k++) {
+        c = cells[k];
+        p = board.inside(c.x, c.y) ? board.get(c.x, c.y) : null;
+        if (p && (p.t === 'straight' || p.t === 'mu') && p.r % 2 === r % 2 && !board.structureAt(c.x, c.y)) { return true; }
+      }
+      return false;
+    }
+
+    var lastMoveAxis = -1;   // 직전 applyStructureMove가 발자국 전체에서 찾은 기찻길 축(0/1), 없으면 -1. 스냅 판정용
+
     function applyStructureMove(st, toX, toY) {
       var p = board.get(st.x, st.y), oldFx = board.isFixed(st.x, st.y), oldUnder = board.underAt(st.x, st.y);
       var destP, destFx, targetR, axis;
+      lastMoveAxis = -1;
       releaseOwnedAux(st.x, st.y);
       if (oldUnder) {
         put(st.x, st.y, board.makePiece(oldUnder.t, oldUnder.r, null), oldUnder.fx, null);
@@ -898,6 +950,7 @@
         axis = st.rotatable ? railAxisAtDest(st, toX, toY) : -1;
         targetR = axis >= 0 ? axis : (destP ? (destP.r % 2) : st.r);
         if (!board.canPlaceFootprint(toX, toY, st.t, targetR, -1)) { restoreSaved(change); return true; }
+        lastMoveAxis = railTouches(st.t, toX, toY, targetR) ? targetR : -1;
         if (destP) { setUnderCell(toX, toY, { t: destP.t, r: destP.r % 2, fx: destFx }); }
         put(toX, toY, board.makePiece(st.t, targetR, p), oldFx, null);
         claimMultiAux(toX, toY, st.t, targetR);
@@ -937,6 +990,28 @@
       game.version = ver;
       return r;
     }
+
+    /* 스냅 후보 한 곳을 시험한다. {r: 놓일 방향 또는 -1, touch: 발자국 어느 칸이든 기찻길에 닿았나}. 판은 안 바꾼다. */
+    function probeMove(fromX, fromY, toX, toY) {
+      var r = trialMove(fromX, fromY, toX, toY);
+      return { r: r, touch: r >= 0 && lastMoveAxis >= 0 };
+    }
+
+    /* 끌어 놓을 자리를 발자국 전체 기준으로 기찻길에 붙인다(미리보기와 놓기가 같이 쓰는 유일한 판정).
+       (toX,toY)가 이미 닿아 있으면 그대로, 아니면 SNAP_MARGIN_CELLS 안에서 가장 가까운 "놓을 수 있고 닿는" 자리로 옮긴다.
+       반환 {x, y, r(놓일 방향, 불가 -1), ok, snapped}. 판은 바꾸지 않는다. */
+    game.snapStructureMove = function (fromX, fromY, toX, toY) {
+      var raw = probeMove(fromX, fromY, toX, toY), st = board.structureAt(fromX, fromY), k, o, c;
+      if (raw.touch) { return { x: toX, y: toY, r: raw.r, ok: true, snapped: false }; }
+      if (st && st.rotatable) {
+        for (k = 0; k < SNAP_OFFSETS.length; k++) {
+          o = SNAP_OFFSETS[k];
+          c = probeMove(fromX, fromY, toX + o[0], toY + o[1]);
+          if (c.touch) { return { x: toX + o[0], y: toY + o[1], r: c.r, ok: true, snapped: true }; }
+        }
+      }
+      return { x: toX, y: toY, r: raw.r, ok: raw.r >= 0, snapped: false };
+    };
 
     game.canMoveStructure = function (fromX, fromY, toX, toY) {
       return trialMove(fromX, fromY, toX, toY) >= 0;

@@ -791,6 +791,26 @@
       return { cells: [], snapped: snapped || null, length: 0, cost: 0, short: false, valid: false };
     }
 
+    /* 포인터가 다중 칸 기물(역·터널·대형역)의 발자국 칸 안이면, 그 기물의 가장 가까운 입구(열린 끝점)를 돌려준다.
+       기물 칸은 선로로 이어지는 대상이 아니라 입구 후보로만 쓴다. 해당 없으면 null. */
+    function structureEntranceAt(startEnd, tx, ty, toX, toY, ends) {
+      var own, fp, k, e, d, best = null, bestD = 1e9, j, inFp;
+      if (!inside(tx, ty)) { return null; }
+      own = ownerOf(tx, ty);
+      if (!own || !isMulti(get(own.x, own.y))) { return null; }
+      j = ownerOf(startEnd.x, startEnd.y);
+      if (j && j.x === own.x && j.y === own.y) { return null; }   // 자기 기물 안으로 되돌아 잇지 않는다
+      fp = footprintOf(tx, ty);
+      for (k = 0; k < ends.length; k++) {
+        e = ends[k]; inFp = false;
+        for (j = 0; j < fp.length; j++) { if (fp[j].x === e.x && fp[j].y === e.y) { inFp = true; break; } }
+        if (!inFp || (e.x === startEnd.x && e.y === startEnd.y && e.dir === startEnd.dir)) { continue; }
+        d = (toX - (e.x + 0.5)) * (toX - (e.x + 0.5)) + (toY - (e.y + 0.5)) * (toY - (e.y + 0.5));
+        if (d < bestD) { bestD = d; best = { kind: 'endpoint', x: e.x, y: e.y, dir: e.dir, nx: e.nx, ny: e.ny }; }
+      }
+      return best;
+    }
+
     function findSnap(startEnd, toX, toY, snapRadius) {
       var ends = openEnds(), best = null, bestD = snapRadius * snapRadius;
       var k, e, d1, d2, d, tx, ty, tp;
@@ -804,6 +824,8 @@
       }
       if (best) { return best; }
       tx = Math.floor(toX); ty = Math.floor(toY);
+      best = structureEntranceAt(startEnd, tx, ty, toX, toY, ends);
+      if (best) { return best; }
       if (inside(tx, ty) && !(tx === startEnd.x && ty === startEnd.y)) {
         tp = get(tx, ty);
         if (tp) { return { kind: 'track', x: tx, y: ty }; }

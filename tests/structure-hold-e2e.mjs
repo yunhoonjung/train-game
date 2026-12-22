@@ -64,5 +64,10 @@ try {
   await shot(t, 'auto-rot-v.png');
   await dragTo(18, 28, 14, 24);
   rec('E8 빈 자리는 방향 유지(1)', (await rotAt(14, 24)) === 1, String(await rotAt(14, 24)));
+  // 9) 스냅: 선로에서 1~2칸 떨어진 곳에 놓아도 선로 칸으로 붙는다
+  await t.eval(`(()=>{var g=TrainPlay.game; for(var i=0;i<6;i++){g.place(32,40+i,'straight',1);} g.place(26,40,'station',0); TrainPlay.view.goTo(30,42,0,48); return 1})()`); await sleep(500);
+  await dragTo(26, 40, 30, 41);
+  const sn = await t.eval(`(()=>{var s=TrainPlay.game.structureAt(32,41)||TrainPlay.game.structureAt(32,40); return s?s.x+','+s.y+','+s.r%2:'null'})()`);
+  rec('E9 선로 2칸 옆에 놓아도 선로 칸으로 스냅(세로)', /^32,4[01],1$/.test(sn), sn);
 } finally { try { br.kill && br.kill(); } catch (e) {} try { srv.close && srv.close(); } catch (e) {} }
 const R = H.results; console.log(R.filter(r => r.ok).length + '/' + R.length); process.exit(0);
