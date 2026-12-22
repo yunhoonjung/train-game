@@ -65,10 +65,15 @@ var TrainQuizUi = (function () {
 
   function cargoCrates(a, b) {
     var w = '', i, j, n = Math.min(b, MAX_WAGON_PICS), dotsHtml, d, denseCls = a > 5 ? ' tq-crate-ten' : '';
+    var bigMode = a > HINT_MAX_A, tens = Math.floor(a / TEN_SIZE), ones = a % TEN_SIZE;
+    if (bigMode) { denseCls = ' tq-crate-big'; }
     for (i = 0; i < n; i++) {
       dotsHtml = '';
-      for (j = 0; j < a; j++) {
-        dotsHtml += '<span class="tq-cargo-dot"></span>';
+      if (bigMode) {   // 큰 수는 10개 묶음 막대 + 낱개 점으로 줄여 그린다
+        for (j = 0; j < tens; j++) { dotsHtml += '<span class="tq-cargo-bar"></span>'; }
+        for (j = 0; j < ones; j++) { dotsHtml += '<span class="tq-cargo-dot"></span>'; }
+      } else {
+        for (j = 0; j < a; j++) { dotsHtml += '<span class="tq-cargo-dot"></span>'; }
       }
       d = i * 70;
       w += '<span class="tq-crate' + denseCls + '" style="-webkit-animation-delay:' + d + 'ms;animation-delay:' + d + 'ms">' +
@@ -77,7 +82,7 @@ var TrainQuizUi = (function () {
     return w;
   }
 
-  var HINT_MAX_A = 30;   // 이보다 큰 수는 그림 힌트를 그리지 않는다(상자 점이 화면을 넘음)
+  var HINT_MAX_A = 30;   // 이보다 큰 수는 점 대신 10개 묶음 막대로 줄여 그린다(점이 화면을 넘음)
 
   function picsOf(card) {
     if (card.op === '+') {
@@ -91,8 +96,11 @@ var TrainQuizUi = (function () {
       };
     }
     // 나눗셈: 몫 개수의 상자에 나누는 수만큼 점. 큰 수(두 자리 x 한 자리 등)는 그림이 너무 커서 그리지 않는다
-    if (card.op === '\u00f7') { return { left: card.a <= HINT_MAX_A ? cargoCrates(card.b, card.ans) : '', right: '' }; }
-    return { left: '', right: card.a <= HINT_MAX_A ? cargoCrates(card.a, card.b) : '' };
+    // 큰 수(a>HINT_MAX_A)는 막대 묶음으로 줄여 그린다: 나눗셈은 나누는 수만큼 상자에 몫씩, 곱셈은 b개 상자에 a씩
+    if (card.op === '\u00f7') {
+      return { left: card.a <= HINT_MAX_A ? cargoCrates(card.b, card.ans) : cargoCrates(card.ans, card.b), right: '' };
+    }
+    return { left: '', right: cargoCrates(card.a, card.b) };
   }
 
   function picVisible(card) {

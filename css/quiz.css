@@ -211,6 +211,9 @@
 }
 .tq-crate-dots { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; width: 100%; }
 .tq-cargo-dot { width: .44em; height: .44em; margin: .07em; border-radius: .14em; background: #2994ea; border-bottom: 1.5px solid #125da0; }
+.tq-crate.tq-crate-big { width: 3.3em; height: auto; min-height: 2.0em; }
+.tq-cargo-bar { width: .2em; height: 1.0em; margin: .04em; border-radius: .08em; background: #1565c0; border-bottom: 1.5px solid #0d3c75; }
+.tq-crate-big .tq-cargo-dot { width: .3em; height: .3em; margin: .04em; }
 .tq-crate-ten .tq-cargo-dot { width: .28em; height: .28em; margin: .05em; }
 
 .tq-count .tq-blk, .tq-count .tq-crate { -webkit-animation: tq-hop .52s ease-out both; animation: tq-hop .52s ease-out both; }
