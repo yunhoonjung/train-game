@@ -59,6 +59,7 @@
     drag: { mode: 'none', x: 0, y: 0, end: null, preview: null, toX: 0, toY: 0, railWarn: false },
     strokeLays: 0, lastGoTrainMs: -1e9, stationIdx: 0, chugOn: false,
     mis: null, marks: [], tutTimer: 0,      // mis: 미션 중이면 {m, run, cb, started, seenVer, actions, hints, cleared, timer}. marks: 판 위 표시 [{el,x,y,until,kind}]
+    tutCamX: NaN, tutCamY: NaN, tutCamZ: NaN,
     hudState: { running: null, canUndo: null, canRedo: null, tool: '', piece: '', hand: null, following: null, train: '', trainCount: 0 },
     hudBusyObj: { busy: false }, lastHudBusy: false,
     followTarget: { x: 0, y: 0, hx: 0, hy: 0 }
@@ -123,6 +124,17 @@
     return v;
   }
 
+  function repositionTutorial() {
+    var cam;
+    if (window.TrainTutorial && TrainTutorial.isActive && TrainTutorial.isActive()) {
+      if (S.view) {
+        cam = S.view.camera();
+        S.tutCamX = cam[0]; S.tutCamY = cam[1]; S.tutCamZ = cam[2];
+      }
+      TrainTutorial.reposition();
+    }
+  }
+
   function resize() {
     var lay, cam = S.view ? S.view.camera() : null;
     S.w = window.innerWidth; S.h = window.innerHeight;
@@ -133,7 +145,7 @@
     S.view.setViewport(S.w, S.h, { top: lay.top, bottom: S.h - lay.bottom });
     S.input.setSize(S.w, S.h, { edgeX: lay.edgeX, edgeY: lay.edgeY });
     wake();
-    if (window.TrainTutorial) { TrainTutorial.reposition(); }
+    repositionTutorial();
   }
 
   // ---- 버튼 상태 ----
@@ -151,7 +163,7 @@
     if (runChanged && S.view && S.w) {
       lay = TrainHud.layout(S.w, S.h);
       S.view.setViewport(S.w, S.h, { top: lay.top, bottom: S.h - lay.bottom });
-      if (window.TrainTutorial) { TrainTutorial.reposition(); }
+      repositionTutorial();
     }
   }
 
@@ -349,11 +361,13 @@
   }
 
   function openEndNear(sx, sy) {
-    var ends, r, best, bestD, i, e, pt, dx, dy, d;
+    var ends, z, tutOn, r, best, bestD, i, e, pt, dx, dy, d;
     if (!canDragEnds()) { return null; }
     ends = S.game.openEnds();
     if (!ends.length) { return null; }
-    r = Math.max(RING_HIT_MIN_PX, 0.36 * S.view.camera()[2]);
+    z = S.view.camera()[2];
+    tutOn = !!(window.TrainTutorial && TrainTutorial.isActive && TrainTutorial.isActive());
+    r = tutOn ? Math.max(36, z * 0.52) : Math.max(RING_HIT_MIN_PX, 0.36 * z);
     best = null; bestD = r * r;
     for (i = 0; i < ends.length; i++) {
       e = ends[i];
@@ -430,6 +444,7 @@
   function zoomInto(sx, sy) {
     var c = S.view.toCell(sx, sy);
     S.view.goTo(c.x, c.y, ZOOM_IN_MS, ZOOM_IN_Z);
+    repositionTutorial();
   }
 
   // 칸 가운데 반지름 max(0.5z, 28)px 원은 분기로 잡는다(작게 줄여도 누르기 쉽게). 없으면 null
@@ -471,7 +486,7 @@
       updateEndPreview(g.x, g.y);
       return;
     }
-    if (S.hand || !drawOn()) { S.view.touchStart(); S.view.pan(g.x - g.x0, g.y - g.y0); d.mode = 'pan'; d.x = g.x; d.y = g.y; return; }
+    if (S.hand || !drawOn()) { S.view.touchStart(); S.view.pan(g.x - g.x0, g.y - g.y0); d.mode = 'pan'; d.x = g.x; d.y = g.y; repositionTutorial(); return; }
     if (S.view.camera()[2] < MIN_DRAW_Z) { zoomInto(g.x0, g.y0); return; }
     c = S.view.toCell(g.x0, g.y0);
     S.strokeLays = 0;
@@ -484,7 +499,7 @@
     var d = S.drag;
     if (d.mode === 'endpoint') { updateEndPreview(g.x, g.y); }
     else if (d.mode === 'stroke') { strokeAt(g.x, g.y); }
-    else if (d.mode === 'pan') { S.view.pan(g.x - d.x, g.y - d.y); d.x = g.x; d.y = g.y; }
+    else if (d.mode === 'pan') { S.view.pan(g.x - d.x, g.y - d.y); d.x = g.x; d.y = g.y; repositionTutorial(); }
   }
 
   function onDragEnd(g) {
@@ -518,6 +533,7 @@
   function onTwoMove(g) {
     S.view.pan(g.dx, g.dy);
     if (g.scale && g.scale !== 1) { S.view.zoomAt(g.x, g.y, g.scale); }
+    repositionTutorial();
   }
 
   var GESTURES = {      // 손짓 이름 -> 처리(표)
@@ -674,7 +690,7 @@
   }
 
   function frame(tMs) {
-    var dtMs, moved, viewMoved, more, busy;
+    var dtMs, moved, viewMoved, more, busy, cam;
     S.rafId = 0;
     if (!S.opened || document.hidden) { return; }
     dtMs = Math.min(Math.max(tMs - S.lastMs, 0), MAX_DT_MS); S.lastMs = tMs;
@@ -686,8 +702,12 @@
     updateMarks(tMs);
     viewMoved = S.view.update(dtMs);
     viewMoved = followTrain() || viewMoved;
-    if ((viewMoved || S.view.isMoving()) && window.TrainTutorial && TrainTutorial.isActive()) {
-      TrainTutorial.reposition();
+    if (window.TrainTutorial && TrainTutorial.isActive && TrainTutorial.isActive()) {
+      cam = S.view.camera();
+      if (viewMoved || S.view.isMoving() || cam[0] !== S.tutCamX || cam[1] !== S.tutCamY || cam[2] !== S.tutCamZ) {
+        S.tutCamX = cam[0]; S.tutCamY = cam[1]; S.tutCamZ = cam[2];
+        TrainTutorial.reposition();
+      }
     }
     TrainReact.update(tMs);
     if (moved || viewMoved) { S.sched.markMinor(); }

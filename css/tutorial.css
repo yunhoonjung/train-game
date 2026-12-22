@@ -28,6 +28,37 @@
   pointer-events: none;
 }
 
+.tt-arrow-bg {
+  stroke: rgba(24, 168, 130, 0.90);
+  stroke-width: 9;
+  stroke-dasharray: 10 8;
+  stroke-linecap: round;
+  -webkit-animation: ttArrowFlow 0.9s linear infinite;
+  animation: ttArrowFlow 0.9s linear infinite;
+}
+.tt-arrow-line {
+  stroke: #ffffff;
+  stroke-width: 4.5;
+  stroke-dasharray: 10 8;
+  stroke-linecap: round;
+  -webkit-animation: ttArrowFlow 0.9s linear infinite;
+  animation: ttArrowFlow 0.9s linear infinite;
+}
+.tt-arrow-head {
+  fill: #64f5c8;
+  stroke: #ffffff;
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+@-webkit-keyframes ttArrowFlow {
+  0% { stroke-dashoffset: 0; }
+  100% { stroke-dashoffset: -36; }
+}
+@keyframes ttArrowFlow {
+  0% { stroke-dashoffset: 0; }
+  100% { stroke-dashoffset: -36; }
+}
+
 .tt-ring {
   position: fixed;
   box-sizing: border-box;
@@ -219,29 +250,28 @@
   50% { transform: scale(1.12); opacity: 0.95; }
 }
 
-/* ---- 크림 유리 말풍선 카드 ---- */
+/* ---- 크림 유리 슬림 1줄 도킹 배너 ---- */
 .tt-bubble {
   position: fixed;
+  display: flex;
+  align-items: center;
   box-sizing: border-box;
-  padding: 10px 12px;
-  border-radius: 22px;
+  height: 52px;
+  max-height: 56px;
+  padding: 4px 8px 4px 10px;
+  border-radius: 999px;
   background: rgba(255, 252, 245, 0.96);
   border: 2px solid rgba(255, 255, 255, 0.94);
-  box-shadow: 0 12px 30px rgba(44, 34, 22, 0.22), 0 0 0 2.5px rgba(255, 209, 102, 0.85), inset 0 2px 0 rgba(255, 255, 255, 0.98);
+  box-shadow: 0 8px 22px rgba(44, 34, 22, 0.22), 0 0 0 2px rgba(255, 209, 102, 0.85), inset 0 2px 0 rgba(255, 255, 255, 0.98);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
   pointer-events: none;
   color: #443422;
 }
-.tt-head {
-  display: flex;
-  align-items: center;
-  margin-bottom: 8px;
-}
 .tt-ico {
-  width: 26px;
-  height: 26px;
-  margin-right: 8px;
+  width: 24px;
+  height: 24px;
+  margin-right: 7px;
   border-radius: 50%;
   background: -webkit-linear-gradient(145deg, #ffe08a 0%, #ffb347 100%);
   background: linear-gradient(145deg, #ffe08a 0%, #ffb347 100%);
@@ -249,32 +279,32 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  font-size: 14px;
+  font-size: 13px;
   box-shadow: 0 2px 6px rgba(212, 146, 48, 0.28);
 }
 .tt-msg {
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 900;
-  line-height: 1.25;
+  line-height: 1.2;
   color: #443422;
   white-space: nowrap;
-}
-.tt-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-right: 8px;
+  flex: 0 1 auto;
 }
 .tt-dots {
   display: flex;
   align-items: center;
   margin-right: 8px;
+  flex: none;
 }
 .tt-dot {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
   border-radius: 999px;
   background: rgba(125, 107, 87, 0.26);
-  margin-right: 5px;
+  margin-right: 4px;
   -webkit-transition: width 180ms ease, background 180ms ease;
   transition: width 180ms ease, background 180ms ease;
 }
@@ -285,7 +315,7 @@
   background: #28b463;
 }
 .tt-dot.is-active {
-  width: 18px;
+  width: 14px;
   background: #f59e0b;
 }
 
@@ -293,19 +323,20 @@
   display: flex;
   align-items: center;
   margin-left: auto;
+  flex: none;
 }
 .tt-btn {
   box-sizing: border-box;
   min-width: 44px;
-  min-height: 44px;
-  height: 44px;
-  padding: 0 12px;
+  min-height: 40px;
+  height: 40px;
+  padding: 0 10px;
   border-radius: 999px;
   border: 1.5px solid rgba(255, 255, 255, 0.92);
   font-family: var(--font-ui);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 900;
-  line-height: 40px;
+  line-height: 36px;
   cursor: pointer;
   pointer-events: auto;
   touch-action: manipulation;
@@ -320,7 +351,7 @@
 .tt-btn-skip {
   background: rgba(242, 235, 224, 0.96);
   color: #6c5b48;
-  margin-right: 6px;
+  margin-right: 5px;
   box-shadow: 0 3px 8px rgba(68, 52, 34, 0.12), inset 0 1.5px 0 rgba(255, 255, 255, 0.92);
 }
 .tt-btn-next {
@@ -336,28 +367,43 @@
   box-shadow: 0 4px 12px rgba(39, 174, 96, 0.30), inset 0 1.5px 0 rgba(255, 255, 255, 0.72);
 }
 
-@media (max-height: 440px) {
+@media (max-width: 480px) {
   .tt-bubble {
-    padding: 8px 10px;
-    border-radius: 18px;
+    height: 48px;
+    padding: 3px 6px 3px 8px;
   }
-  .tt-head {
-    margin-bottom: 5px;
+  .tt-ico {
+    width: 22px;
+    height: 22px;
+    margin-right: 5px;
+    font-size: 12px;
   }
   .tt-msg {
-    font-size: 14px;
+    font-size: 13px;
+    margin-right: 6px;
+  }
+  .tt-dots {
+    display: none;
   }
   .tt-btn {
-    padding: 0 10px;
-    font-size: 12px;
+    height: 38px;
+    min-height: 38px;
+    line-height: 34px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+  .tt-btn-skip {
+    margin-right: 4px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .tt-ring,
-  .tt-hand-svg,
+  .tt-hand-img,
   .tt-tap-ring,
-  .tt-ghost-hand .tt-hand-svg {
+  .tt-ghost-hand .tt-hand-img,
+  .tt-arrow-bg,
+  .tt-arrow-line {
     -webkit-animation: none !important;
     animation: none !important;
   }

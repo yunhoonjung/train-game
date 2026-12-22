@@ -12,9 +12,11 @@
   var DOCK_TRANSITION_MS = 210;
   var SLOP_PX = 14;
   var PRESS_MAX_MS = 700;
-  var BUBBLE_MAX_W = 296;
-  var BUBBLE_MIN_W = 236;
+  var BUBBLE_MAX_W = 460;
+  var BUBBLE_MIN_W = 240;
   var STEP_COUNT = 5;
+  var DIR_UX = [0, 1, 0, -1];
+  var DIR_UY = [-1, 0, 1, 0];
 
   var STEPS = [
     { id: 'smart_tap',   ico: '🛤️', msg: '빈 칸을 톡 눌러 이어봐!', mode: 'tap',  round: false },
@@ -38,6 +40,10 @@
   var dom = {
     layer: null,
     hole: null,
+    arrow: null,
+    arrowBg: null,
+    arrowLine: null,
+    arrowHead: null,
     ring: null,
     hand: null,
     handImg: null,
@@ -134,28 +140,33 @@
             '<rect id="tt-mask-hole" x="0" y="0" width="0" height="0" rx="18" ry="18" fill="black"/>' +
           '</mask>' +
         '</defs>' +
-        '<rect x="0" y="0" width="100%" height="100%" fill="rgba(28, 22, 16, 0.52)" mask="url(#tt-cutout-mask)"/>' +
+        '<rect x="0" y="0" width="100%" height="100%" fill="rgba(28, 22, 16, 0.28)" mask="url(#tt-cutout-mask)"/>' +
+        '<g id="tt-arrow" class="tt-arrow" style="display:none">' +
+          '<line id="tt-arrow-bg" class="tt-arrow-bg" x1="0" y1="0" x2="0" y2="0"/>' +
+          '<line id="tt-arrow-line" class="tt-arrow-line" x1="0" y1="0" x2="0" y2="0"/>' +
+          '<polygon id="tt-arrow-head" class="tt-arrow-head" points="0,0 0,0 0,0"/>' +
+        '</g>' +
       '</svg>' +
       '<div id="tt-ring" class="tt-ring" aria-hidden="true"></div>' +
       '<div id="tt-ghost-hand" class="tt-ghost-hand" aria-hidden="true">' + clayHandMarkup() + '</div>' +
       '<div id="tt-hand" class="tt-hand" aria-hidden="true">' + clayHandMarkup() + '</div>' +
       '<div id="tt-bubble" class="tt-bubble" role="status" aria-live="polite">' +
-        '<div class="tt-head">' +
-          '<span id="tt-ico" class="tt-ico" aria-hidden="true"></span>' +
-          '<span id="tt-msg" class="tt-msg"></span>' +
-        '</div>' +
-        '<div class="tt-foot">' +
-          '<div class="tt-dots">' + dotsHtml + '</div>' +
-          '<div class="tt-acts">' +
-            '<button type="button" id="btn-tutorial-skip" class="tt-btn tt-btn-skip">건너뛰기 ⏩</button>' +
-            '<button type="button" id="btn-tutorial-next" class="tt-btn tt-btn-next">다음</button>' +
-          '</div>' +
+        '<span id="tt-ico" class="tt-ico" aria-hidden="true"></span>' +
+        '<span id="tt-msg" class="tt-msg"></span>' +
+        '<div class="tt-dots">' + dotsHtml + '</div>' +
+        '<div class="tt-acts">' +
+          '<button type="button" id="btn-tutorial-skip" class="tt-btn tt-btn-skip">건너뛰기 ⏩</button>' +
+          '<button type="button" id="btn-tutorial-next" class="tt-btn tt-btn-next">다음</button>' +
         '</div>' +
       '</div>';
 
     doc.body.appendChild(layer);
     dom.layer = layer;
     dom.hole = doc.getElementById('tt-mask-hole');
+    dom.arrow = doc.getElementById('tt-arrow');
+    dom.arrowBg = doc.getElementById('tt-arrow-bg');
+    dom.arrowLine = doc.getElementById('tt-arrow-line');
+    dom.arrowHead = doc.getElementById('tt-arrow-head');
     dom.ring = doc.getElementById('tt-ring');
     dom.hand = doc.getElementById('tt-hand');
     dom.handImg = dom.hand ? dom.hand.querySelector('.tt-hand-img') : null;
@@ -243,7 +254,7 @@
     var game = hooks.getGame ? hooks.getGame() : null;
     var view = hooks.getView ? hooks.getView() : null;
     var extra = hooks.getExtra ? hooks.getExtra() : null;
-    var pt, z, r, el, box, ends;
+    var pt, z, r, el, box, ends, ux, uy, dIdx;
 
     if (idx === 0) {
       if (!game || !view) { return null; }
@@ -252,7 +263,7 @@
       }
       pt = view.toScreen(targetCell.x, targetCell.y);
       z = view.camera()[2];
-      return { left: pt.x, top: pt.y, width: z, height: z, right: pt.x + z, bottom: pt.y + z, round: false };
+      return { left: pt.x, top: pt.y, width: z, height: z, right: pt.x + z, bottom: pt.y + z, round: false, cellSize: z };
     }
 
     if (idx === 1) {
@@ -263,9 +274,13 @@
       pt = view.toScreen(targetEnd.ringX, targetEnd.ringY);
       z = view.camera()[2];
       r = Math.max(24, 0.38 * z);
+      dIdx = targetEnd.dir & 3;
+      ux = typeof targetEnd.ux === 'number' ? targetEnd.ux : DIR_UX[dIdx];
+      uy = typeof targetEnd.uy === 'number' ? targetEnd.uy : DIR_UY[dIdx];
       return {
         left: pt.x - r, top: pt.y - r, width: r * 2, height: r * 2,
-        right: pt.x + r, bottom: pt.y + r, round: true, dragDir: targetEnd.dir
+        right: pt.x + r, bottom: pt.y + r, round: true, dragDir: targetEnd.dir,
+        cellSize: z, cx: pt.x, cy: pt.y, ux: ux, uy: uy, arrow: true
       };
     }
 
@@ -313,62 +328,80 @@
   }
 
   function positionBubble(hx, hy, hw, hh, vw, vh, lay) {
-    var safeL = lay.bezelX;
-    var safeR = lay.bezelX;
+    var safeL = lay.bezelX || 10;
+    var safeR = lay.bezelX || 10;
     var maxW = Math.max(BUBBLE_MIN_W, Math.min(BUBBLE_MAX_W, vw - safeL - safeR));
+    var bw, bh, targetCy, dockBottom, topY, bottomY, bx, by;
+
     dom.bubble.style.maxWidth = maxW + 'px';
+    bw = Math.min(maxW, dom.bubble.offsetWidth || maxW);
+    bh = Math.min(56, dom.bubble.offsetHeight || 52);
 
-    var bw = Math.min(maxW, Math.max(BUBBLE_MIN_W, dom.bubble.offsetWidth || maxW));
-    var bh = dom.bubble.offsetHeight || 96;
-    var safeT = (stepIdx === 4) ? Math.max(8, hy + hh + 12) : Math.max(lay.top + 8, 56);
-    var safeB = (stepIdx === 2 || stepIdx === 3) ? Math.min(vh - 8, hy - 12) : Math.min(lay.bottom - 8, vh - 70);
-    if (safeB - safeT < bh) {
-      safeT = Math.max(8, lay.bezelX > 20 ? 12 : 8);
-      safeB = vh - Math.max(8, lay.bezelBottom || 12);
+    targetCy = hy + hh * 0.5;
+    dockBottom = targetCy < vh * 0.52;
+    topY = Math.max(lay.top + 6, 56);
+    bottomY = Math.min(lay.bottom - bh - 6, vh - bh - 70);
+
+    if (stepIdx === 4) {
+      topY = Math.max(topY, hy + hh + 8);
+    }
+    if (stepIdx === 2 || stepIdx === 3) {
+      bottomY = Math.min(bottomY, hy - bh - 8);
+    }
+    if (bottomY < topY) {
+      topY = Math.max(8, lay.top + 4);
+      bottomY = Math.max(topY, vh - bh - Math.max(8, lay.bezelBottom || 12));
     }
 
-    var bx = Math.round(hx + hw * 0.5 - bw * 0.5);
+    bx = Math.round((vw - bw) * 0.5);
     bx = Math.max(safeL, Math.min(vw - safeR - bw, bx));
-
-    var gapY = 14;
-    var targetCy = hy + hh * 0.5;
-    var midY = (lay.top + lay.bottom) * 0.5;
-    var aboveY = hy - bh - gapY;
-    var belowY = hy + hh + gapY;
-    var preferAbove = targetCy >= midY;
-    var by;
-
-    if (preferAbove) {
-      if (aboveY >= safeT) { by = aboveY; }
-      else if (belowY + bh <= safeB) { by = belowY; }
-      else { by = safeT; }
-    } else {
-      if (belowY + bh <= safeB) { by = belowY; }
-      else if (aboveY >= safeT) { by = aboveY; }
-      else { by = safeB - bh; }
-    }
-
-    // 세로 공간이 좁은 소형 가로 화면에서 말풍선이 구멍을 가리면 좌/우 여백으로 피한다
-    var overlapsHole = !(by + bh <= hy - 4 || by >= hy + hh + 4) && !(bx + bw <= hx - 4 || bx >= hx + hw + 4);
-    if (overlapsHole) {
-      var spaceLeft = hx - safeL - 14;
-      var spaceRight = (vw - safeR) - (hx + hw) - 14;
-      if (spaceRight >= bw) {
-        bx = Math.round(hx + hw + 14);
-        by = Math.round(Math.max(safeT, Math.min(safeB - bh, hy + hh * 0.5 - bh * 0.5)));
-      } else if (spaceLeft >= bw) {
-        bx = Math.round(hx - bw - 14);
-        by = Math.round(Math.max(safeT, Math.min(safeB - bh, hy + hh * 0.5 - bh * 0.5)));
-      }
-    }
-
+    by = dockBottom ? bottomY : topY;
     by = Math.max(8, Math.min(vh - bh - 8, by));
+
     dom.bubble.style.left = Math.round(bx) + 'px';
     dom.bubble.style.top = Math.round(by) + 'px';
   }
 
+  function renderArrow(rect) {
+    var len, startOff, headLen, headHalf, x1, y1, tipX, tipY, x2, y2, baseX, baseY, px, py;
+    if (!dom.arrow) { return; }
+    if (!rect.arrow || !rect.cellSize) {
+      dom.arrow.style.display = 'none';
+      return;
+    }
+    len = Math.max(56, rect.cellSize * 1.45);
+    startOff = Math.min(14, rect.cellSize * 0.2);
+    headLen = 15;
+    headHalf = 10;
+    x1 = rect.cx + rect.ux * startOff;
+    y1 = rect.cy + rect.uy * startOff;
+    tipX = rect.cx + rect.ux * len;
+    tipY = rect.cy + rect.uy * len;
+    x2 = tipX - rect.ux * (headLen - 3);
+    y2 = tipY - rect.uy * (headLen - 3);
+    baseX = tipX - rect.ux * headLen;
+    baseY = tipY - rect.uy * headLen;
+    px = -rect.uy * headHalf;
+    py = rect.ux * headHalf;
+
+    dom.arrowBg.setAttribute('x1', String(Math.round(x1)));
+    dom.arrowBg.setAttribute('y1', String(Math.round(y1)));
+    dom.arrowBg.setAttribute('x2', String(Math.round(x2)));
+    dom.arrowBg.setAttribute('y2', String(Math.round(y2)));
+    dom.arrowLine.setAttribute('x1', String(Math.round(x1)));
+    dom.arrowLine.setAttribute('y1', String(Math.round(y1)));
+    dom.arrowLine.setAttribute('x2', String(Math.round(x2)));
+    dom.arrowLine.setAttribute('y2', String(Math.round(y2)));
+    dom.arrowHead.setAttribute('points',
+      Math.round(tipX) + ',' + Math.round(tipY) + ' ' +
+      Math.round(baseX + px) + ',' + Math.round(baseY + py) + ' ' +
+      Math.round(baseX - px) + ',' + Math.round(baseY - py)
+    );
+    dom.arrow.style.display = '';
+  }
+
   function renderStep() {
-    var vw, vh, lay, rect, step, pad, hx, hy, hw, hh, rx, handX, handY, i;
+    var vw, vh, lay, rect, step, pad, hx, hy, hw, hh, rx, cutX, cutY, cutW, cutH, cutRx, shiftX, shiftY, rawX, rawY, handX, handY, i;
     if (!active || stepIdx < 0 || stepIdx >= STEP_COUNT || !dom.layer) { return; }
     step = STEPS[stepIdx];
     vw = global.innerWidth || 360;
@@ -398,12 +431,32 @@
     hh = Math.max(24, Math.min(vh - hy - 4, rect.height + pad * 2));
     rx = step.round ? Math.round(Math.max(hw, hh) * 0.5) : 18;
 
-    dom.hole.setAttribute('x', String(Math.round(hx)));
-    dom.hole.setAttribute('y', String(Math.round(hy)));
-    dom.hole.setAttribute('width', String(Math.round(hw)));
-    dom.hole.setAttribute('height', String(Math.round(hh)));
-    dom.hole.setAttribute('rx', String(rx));
-    dom.hole.setAttribute('ry', String(rx));
+    cutX = hx;
+    cutY = hy;
+    cutW = hw;
+    cutH = hh;
+    cutRx = rx;
+    if (rect.cellSize) {
+      cutW = Math.max(hw, Math.round(rect.cellSize * 2.8));
+      cutH = Math.max(hh, Math.round(rect.cellSize * 2.8));
+      shiftX = (rect.ux || 0) * rect.cellSize * 0.35;
+      shiftY = (rect.uy || 0) * rect.cellSize * 0.35;
+      rawX = Math.round(rect.left + rect.width * 0.5 + shiftX - cutW * 0.5);
+      rawY = Math.round(rect.top + rect.height * 0.5 + shiftY - cutH * 0.5);
+      cutX = Math.max(4, rawX);
+      cutY = Math.max(4, rawY);
+      cutW = Math.max(24, Math.min(vw - cutX - 4, rawX + cutW - cutX));
+      cutH = Math.max(24, Math.min(vh - cutY - 4, rawY + cutH - cutY));
+      cutRx = Math.round(Math.min(cutW, cutH) * 0.28);
+    }
+
+    dom.hole.setAttribute('x', String(Math.round(cutX)));
+    dom.hole.setAttribute('y', String(Math.round(cutY)));
+    dom.hole.setAttribute('width', String(Math.round(cutW)));
+    dom.hole.setAttribute('height', String(Math.round(cutH)));
+    dom.hole.setAttribute('rx', String(cutRx));
+    dom.hole.setAttribute('ry', String(cutRx));
+    renderArrow(rect);
 
     dom.ring.style.left = Math.round(hx) + 'px';
     dom.ring.style.top = Math.round(hy) + 'px';
