@@ -271,10 +271,11 @@
     }
 
     function resetPath(tr, x, y, a, b, s) {
+      var st0 = board.stationAtTrack(x, y);
       tr.path = [seg(x, y, a, b)];
       tr.e = s; tr.dir = 1; tr.lead = 0; tr.on = true; tr.turning = false;
       tr.wait = 0; tr.waitKind = null; tr.endCause = null; tr.stopMeta = null; tr.loop = {};
-      tr.stopKey = board.keyOf(x, y); tr.since = 0;
+      tr.stopKey = st0 ? st0.key : board.keyOf(x, y); tr.since = 0;
       settle(tr);
     }
 

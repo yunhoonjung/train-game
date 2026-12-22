@@ -41,6 +41,11 @@
   var RING_HIT_MIN_PX = 24;      // 끝점 자석 고리 닿는 반경 >= 24px (지름 >= 48px)
   var QUIET_MS = 450;            // 열린 직후 버튼을 막는다(첫 화면에서 누른 손가락의 뒤따르는 click이 버튼을 누르지 않게)
   var TUTORIAL_AUTO_MS = 700;    // 자유 놀이 첫 진입 후 스포트라이트 튜토리얼 자동 시작 대기(ms)
+  var LONG_PRESS_MS = 500;       // 지형 기물 롱클릭 미니 메뉴 기준(ms)
+  var LONG_MOVE_PX = 10;         // 롱클릭 중 허용 이동 한계(px)
+  var PALM_WIDTH_PX = 42;        // 손바닥 접촉 폭/높이 무시 기준(px)
+  var ROTATE_TOOL_TYPES = { station: 1, grandStation: 1, tunnel: 1 };
+  var STRUCT_TYPES = { station: 1, grandStation: 1, tunnel: 1, house: 1, tree: 1, pond: 1 };
 
   // ---- 표: 이벤트 -> 소리 (데이터로 더한다) ----
   var EVENT_SOUND = { reverse: 'bump', arrive: 'bell', joined: 'join', switch: 'clunk' };
@@ -62,11 +67,13 @@
     tutCamX: NaN, tutCamY: NaN, tutCamZ: NaN,
     hudState: { running: null, canUndo: null, canRedo: null, tool: '', piece: '', hand: null, following: null, train: '', trainCount: 0 },
     hudBusyObj: { busy: false }, lastHudBusy: false,
-    followTarget: { x: 0, y: 0, hx: 0, hy: 0 }
+    followTarget: { x: 0, y: 0, hx: 0, hy: 0 },
+    lp: { id: null, x: 0, y: 0, timer: 0, pointers: {}, count: 0 },
+    objMenu: null, moveTarget: null, moveToast: null, menuDismissedOnDown: false, lastEditAt: -1e9
   };
   var canvas = null;
   var sceneTrains = [];
-  var scene = { game: null, trains: sceneTrains, riders: null, xforms: null, fx: null, bubbles: null, showOpenEnds: false, endDrag: null };
+  var scene = { game: null, trains: sceneTrains, riders: null, xforms: null, fx: null, bubbles: null, showOpenEnds: false, endDrag: null, selectedStruct: null };
 
   function nowMs() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
 
@@ -144,6 +151,7 @@
     S.big = lay.big;
     S.view.setViewport(S.w, S.h, { top: lay.top, bottom: S.h - lay.bottom });
     S.input.setSize(S.w, S.h, { edgeX: lay.edgeX, edgeY: lay.edgeY });
+    closeObjMenu();
     wake();
     repositionTutorial();
   }
@@ -175,7 +183,7 @@
       e = ev[i];
       if (e.type === 'lay') { S.strokeLays++; TrainSound.play('lay', { step: e.step }); }
       else if (e.type === 'edit') {
-        edited = true; snd = EDIT_SOUND[e.kind]; if (snd) { TrainSound.play(snd); }
+        edited = true; S.lastEditAt = tMs; snd = EDIT_SOUND[e.kind]; if (snd) { TrainSound.play(snd); }
         if (e.kind === 'place' || e.kind === 'path' || e.kind === 'turn') {
           placed = S.game.get(e.x, e.y);
           if (placed && (placed.t === 'station' || placed.t === 'grandStation')) {
@@ -264,6 +272,7 @@
   function openQuiz(kind) {
     if (TrainQuizUi.isOpen()) { return; }
     if (window.TrainTutorial) { TrainTutorial.notify('quiz', { kind: kind }); TrainTutorial.stop(); }
+    closeObjMenu(); exitMoveMode(); cancelLongPress();
     if (S.game.stroking()) { S.game.strokeCancel(); S.view.touchEnd(0, 0); }
     clearEndDrag(); S.input.cancelAll();
     TrainQuizUi.open(S.edu, kind, onQuiz, { seen: !!S.store.meta().seen.quiz });
@@ -399,17 +408,238 @@
     syncRailWarn(false);
   }
 
+  // ---- 지형 기물 롱클릭(500ms) [회전/이동/삭제] 플로팅 메뉴 ----
+  function structBox(game, st) {
+    var fp = (game && game.footprint) ? game.footprint(st.x, st.y, st.t, st.r) : null;
+    var minX = st.x, maxX = st.x, minY = st.y, maxY = st.y, k, vert;
+    if (fp && fp.length) {
+      minX = maxX = fp[0].x; minY = maxY = fp[0].y;
+      for (k = 1; k < fp.length; k++) {
+        if (fp[k].x < minX) { minX = fp[k].x; }
+        if (fp[k].x > maxX) { maxX = fp[k].x; }
+        if (fp[k].y < minY) { minY = fp[k].y; }
+        if (fp[k].y > maxY) { maxY = fp[k].y; }
+      }
+    } else {
+      vert = (Math.round(st.r || 0) % 2 + 2) % 2 === 1;
+      if (st.t === 'station' || st.t === 'tunnel') {
+        if (vert) { maxY = st.y + 1; } else { maxX = st.x + 1; }
+      } else if (st.t === 'grandStation') {
+        if (vert) { maxX = st.x + 1; maxY = st.y + 2; } else { maxX = st.x + 2; maxY = st.y + 1; }
+      }
+    }
+    return {
+      minX: minX, minY: minY, maxX: maxX, maxY: maxY,
+      cx: (minX + maxX + 1) * 0.5, cy: (minY + maxY + 1) * 0.5
+    };
+  }
+
+  function countLpPointers() {
+    var n = 0, k;
+    for (k in S.lp.pointers) { if (S.lp.pointers.hasOwnProperty(k)) { n++; } }
+    return n;
+  }
+
+  function cancelLongPress() {
+    if (S.lp.timer) { clearTimeout(S.lp.timer); S.lp.timer = 0; }
+    S.lp.id = null;
+  }
+
+  function closeObjMenu() {
+    if (!S.objMenu) { return; }
+    if (S.objMenu.el && S.objMenu.el.parentNode) { S.objMenu.el.parentNode.removeChild(S.objMenu.el); }
+    S.objMenu = null;
+    wake();
+  }
+
+  function showMoveToast() {
+    var host, el;
+    if (S.moveToast) { return; }
+    host = $('hudRoot') || document.body;
+    el = document.createElement('div');
+    el.className = 'pl-move-toast';
+    el.setAttribute('role', 'status');
+    el.textContent = '\uc62e\uae38 \uacf3\uc744 \ud1a1!';
+    host.appendChild(el);
+    S.moveToast = el;
+  }
+
+  function exitMoveMode() {
+    if (S.moveToast && S.moveToast.parentNode) { S.moveToast.parentNode.removeChild(S.moveToast); }
+    S.moveToast = null;
+    if (S.moveTarget) { S.moveTarget = null; wake(); }
+  }
+
+  function enterMoveMode(st) {
+    exitMoveMode();
+    S.moveTarget = { x: st.x, y: st.y, t: st.t, r: st.r };
+    showMoveToast();
+    wake();
+  }
+
+  function bindMenuBtn(btn, fn) {
+    var activeId = null;
+    btn.addEventListener('pointerdown', function (e) {
+      e.preventDefault(); e.stopPropagation();
+      activeId = e.pointerId;
+      btn.classList.add('hud-down');
+      if (btn.setPointerCapture) { try { btn.setPointerCapture(e.pointerId); } catch (err) {} }
+    });
+    btn.addEventListener('pointerup', function (e) {
+      e.preventDefault(); e.stopPropagation();
+      btn.classList.remove('hud-down');
+      if (activeId === e.pointerId) { activeId = null; fn(); }
+    });
+    btn.addEventListener('pointercancel', function (e) {
+      e.stopPropagation();
+      btn.classList.remove('hud-down');
+      activeId = null;
+    });
+  }
+
+  function makeMenuBtn(cls, label, icoHtml, fn) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'pl-obj-btn ' + cls;
+    b.setAttribute('aria-label', label);
+    b.innerHTML = '<span class="pl-obj-ico">' + icoHtml + '</span><span class="pl-obj-lbl">' + label + '</span>';
+    bindMenuBtn(b, fn);
+    return b;
+  }
+
+  function openObjMenu(st) {
+    var host = $('hudRoot') || document.body;
+    var menu = document.createElement('div');
+    var box = structBox(S.game, st);
+    var pCenter = S.view.toScreen(box.cx, box.cy), cxPx = pCenter.x;
+    var pTop = S.view.toScreen(box.cx, box.minY), topPx = pTop.y;
+    var pBot = S.view.toScreen(box.cx, box.maxY + 1), botPx = pBot.y;
+    var lay = TrainHud.layout(S.w, S.h);
+    var mw, mh, minL, maxL, minT, maxT, left, top;
+    var rule = S.mis ? TrainMissions.cellRule(S.mis.m, st.x, st.y) : null;
+    var rotSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65 6.35A7.95 7.95 0 0012 4a8 8 0 108 8h-2a6 6 0 11-1.76-4.24L14 10h6V4l-2.35 2.35z" fill="currentColor"/></svg>';
+    var moveSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 3h-2v5h5V8l3 3-3 3v-2h-5v5h2l-3 3-3-3h2v-5H6v2l-3-3 3-3v2h5V5H9l3-3z" fill="currentColor"/></svg>';
+    var delSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7h12l-1 13a2 2 0 01-2 1.8H9A2 2 0 017 20L6 7zm3-4h6l1 2h4v2H4V5h4l1-2z" fill="currentColor"/></svg>';
+
+    closeObjMenu();
+    exitMoveMode();
+    menu.className = 'pl-obj-menu';
+    menu.setAttribute('role', 'toolbar');
+    menu.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+
+    if (st.rotatable) {
+      menu.appendChild(makeMenuBtn('pl-obj-rot', '\ud68c\uc804', rotSvg, function () {
+        var tMs = nowMs(), prevEdit = S.lastEditAt;
+        var ok = S.game.rotateStructure ? S.game.rotateStructure(st.x, st.y) : false;
+        closeObjMenu();
+        if (ok) {
+          if (st.t === 'station' || st.t === 'grandStation') {
+            TrainReact.react('station', 'tap', { x: st.x + 0.5, y: st.y + 0.5 }, tMs, 'st' + st.x + ',' + st.y);
+          }
+          processEvents(tMs);
+          if (S.lastEditAt === prevEdit) { TrainSound.play('turn'); if (S.sched) { S.sched.markTrack(); } }
+          syncHud();
+        } else {
+          TrainSound.play('nope'); addMark(st.x, st.y, 'wait', MARK_WAIT_MS, tMs);
+        }
+        wake();
+      }));
+    }
+
+    if (rule !== 'turn') {
+      menu.appendChild(makeMenuBtn('pl-obj-move', '\uc774\ub3d9', moveSvg, function () {
+        closeObjMenu();
+        enterMoveMode(st);
+        TrainSound.play('tap');
+        wake();
+      }));
+      menu.appendChild(makeMenuBtn('pl-obj-del', '\uc0ad\uc81c', delSvg, function () {
+        var tMs = nowMs(), prevEdit = S.lastEditAt;
+        var ok = S.game.removeStructure ? S.game.removeStructure(st.x, st.y) : false;
+        closeObjMenu();
+        if (ok) {
+          processEvents(tMs);
+          if (S.lastEditAt === prevEdit) { TrainSound.play('erase'); if (S.sched) { S.sched.markTrack(); } }
+          syncHud();
+        } else {
+          TrainSound.play('nope'); addMark(st.x, st.y, 'wait', MARK_WAIT_MS, tMs);
+        }
+        wake();
+      }));
+    }
+
+    host.appendChild(menu);
+    mw = menu.offsetWidth || 168;
+    mh = menu.offsetHeight || 60;
+    minL = Math.max(8, lay.bezelX || 8);
+    maxL = Math.max(minL, S.w - minL - mw);
+    minT = Math.max(8, (lay.top || 44) + 6);
+    maxT = Math.max(minT, (lay.bottom || S.h) - mh - 8);
+    left = Math.max(minL, Math.min(maxL, Math.round(cxPx - mw * 0.5)));
+    top = Math.round(topPx - mh - 12);
+    if (top < minT) { top = Math.round(botPx + 12); }
+    top = Math.max(minT, Math.min(maxT, top));
+    menu.style.left = left + 'px';
+    menu.style.top = top + 'px';
+    S.objMenu = { el: menu, st: st };
+    wake();
+  }
+
+  function onLongPressFire() {
+    var c, cx, cy, st, rule;
+    S.lp.timer = 0;
+    if (!S.opened || TrainQuizUi.isOpen() || !S.game || S.game.stroking() || S.drag.mode !== 'none' || S.moveTarget) { return; }
+    c = S.view.toCell(S.lp.x, S.lp.y); cx = Math.floor(c.x); cy = Math.floor(c.y);
+    st = (S.game.structureAt && S.game.structureAt(cx, cy)) || null;
+    if (!st || !STRUCT_TYPES[st.t]) { return; }
+    if (S.mis) {
+      rule = TrainMissions.cellRule(S.mis.m, st.x, st.y);
+      if (rule === 'fixed' || rule === 'blocked') { return; }
+      if (rule === 'turn' && !st.rotatable) { return; }
+    }
+    S.input.cancelAll();
+    clearEndDrag();
+    S.view.touchEnd(0, 0);
+    openObjMenu(st);
+    TrainSound.play('tap');
+  }
+
   function tapCell(x, y, tMs) {
     var g = S.game, p = g.get(x, y), isStation = !!p && (p.t === 'station' || p.t === 'grandStation');
+    var st = (g.structureAt && g.structureAt(x, y)) || null;
     var rule = S.mis ? TrainMissions.cellRule(S.mis.m, x, y) : null;
     var isOccupied = !!(g.running && g.occupied && g.occupied(x, y));
-    var res;
+    var res, stRule, rotOk, prevEdit;
     if (rule === 'blocked') { tapLocked(x, y, rule); return; }
     if (S.tool === 'erase') {
       if (isOccupied) { TrainSound.play('nope'); addMark(x, y, 'wait', MARK_WAIT_MS, tMs); return; }
       if (rule) { tapLocked(x, y, rule); }
+      else if (st && g.removeStructure) { g.removeStructure(st.x, st.y); }
       else if (p) { g.erase(x, y); }
       else { TrainSound.play('tap'); }
+      return;
+    }
+    if (S.tool === 'piece' && ROTATE_TOOL_TYPES[S.piece] && st && st.t === S.piece) {
+      stRule = S.mis ? TrainMissions.cellRule(S.mis.m, st.x, st.y) : null;
+      if (stRule === 'fixed' || stRule === 'blocked') {
+        if (st.t === 'station' || st.t === 'grandStation') {
+          TrainSound.play('bell'); TrainReact.react('station', 'tap', { x: st.x + 0.5, y: st.y + 0.5 }, tMs, 'st' + st.x + ',' + st.y);
+        } else {
+          TrainSound.play('nope');
+        }
+        return;
+      }
+      prevEdit = S.lastEditAt;
+      rotOk = g.rotateStructure ? g.rotateStructure(st.x, st.y) : g.rotate(st.x, st.y);
+      if (rotOk) {
+        if (st.t === 'station' || st.t === 'grandStation') {
+          TrainReact.react('station', 'tap', { x: st.x + 0.5, y: st.y + 0.5 }, tMs, 'st' + st.x + ',' + st.y);
+        }
+        labelNewStation();
+        if (S.lastEditAt === prevEdit && !g.takeEvents) { TrainSound.play('turn'); }
+      } else {
+        TrainSound.play('nope'); addMark(x, y, 'wait', MARK_WAIT_MS, tMs);
+      }
       return;
     }
     if (S.tool === 'piece' && S.piece === 'smart') {
@@ -427,8 +657,8 @@
       return;
     }
     if (tapSwitch(x, y, tMs)) { return; }
-    if (isStation) {
-      TrainSound.play('bell'); TrainReact.react('station', 'tap', { x: x + 0.5, y: y + 0.5 }, tMs, 'st' + x + ',' + y);
+    if (isStation || (st && (st.t === 'station' || st.t === 'grandStation'))) {
+      TrainSound.play('bell'); TrainReact.react('station', 'tap', { x: (st ? st.x : x) + 0.5, y: (st ? st.y : y) + 0.5 }, tMs, 'st' + (st ? st.x : x) + ',' + (st ? st.y : y));
     } else if (isOccupied) {
       TrainSound.play('nope'); addMark(x, y, 'wait', MARK_WAIT_MS, tMs);
     } else if (rule) {
@@ -461,7 +691,32 @@
   }
 
   function onTap(g, tMs) {
-    var t = S.tool === 'erase' ? -1 : trainAt(g.x, g.y), c, cx, cy, sw;
+    var t = S.tool === 'erase' ? -1 : trainAt(g.x, g.y), c, cx, cy, sw, st2, mvOk, mvTarget, prevEdit;
+    if (S.menuDismissedOnDown) { S.menuDismissedOnDown = false; return; }
+    if (S.moveTarget) {
+      c = S.view.toCell(g.x, g.y); cx = Math.floor(c.x); cy = Math.floor(c.y);
+      st2 = (S.game.structureAt && S.game.structureAt(cx, cy)) || null;
+      if (st2 && st2.x === S.moveTarget.x && st2.y === S.moveTarget.y) {
+        exitMoveMode(); TrainSound.play('tap'); return;
+      }
+      if (S.mis && TrainMissions.cellRule(S.mis.m, cx, cy) === 'blocked') {
+        TrainSound.play('nope'); addMark(cx, cy, 'wait', MARK_WAIT_MS, tMs); return;
+      }
+      mvTarget = S.moveTarget;
+      prevEdit = S.lastEditAt;
+      mvOk = S.game.moveStructure ? S.game.moveStructure(mvTarget.x, mvTarget.y, cx, cy) : false;
+      if (mvOk) {
+        exitMoveMode();
+        if (mvTarget.t === 'station' || mvTarget.t === 'grandStation') {
+          TrainReact.react('station', 'tap', { x: cx + 0.5, y: cy + 0.5 }, tMs, 'st' + cx + ',' + cy);
+        }
+        processEvents(tMs);
+        if (S.lastEditAt === prevEdit) { TrainSound.play('place'); if (S.sched) { S.sched.markTrack(); } }
+      } else {
+        TrainSound.play('nope'); addMark(cx, cy, 'wait', MARK_WAIT_MS, tMs);
+      }
+      return;
+    }
     if (!S.hand && S.view.camera()[2] < MIN_DRAW_Z) { zoomInto(g.x, g.y); return; }
     if (t >= 0) { tapTrain(t, tMs); return; }
     c = S.view.toCell(g.x, g.y); cx = Math.floor(c.x); cy = Math.floor(c.y);   // toCell은 재사용 객체라 switchNear가 덮어쓰기 전에 정수로 꺼낸다
@@ -476,6 +731,9 @@
 
   function onDragStart(g) {
     var d = S.drag, c, hitEnd;
+    S.menuDismissedOnDown = false;
+    closeObjMenu();
+    cancelLongPress();
     clearEndDrag();
     hitEnd = openEndNear(g.x0, g.y0);
     if (hitEnd) {
@@ -538,7 +796,7 @@
 
   var GESTURES = {      // 손짓 이름 -> 처리(표)
     tap: onTap, dragStart: onDragStart, dragMove: onDragMove, dragEnd: onDragEnd, dragCancel: onDragCancel,
-    twoStart: function () { S.view.touchStart(); }, twoMove: onTwoMove,
+    twoStart: function () { S.menuDismissedOnDown = false; closeObjMenu(); cancelLongPress(); S.view.touchStart(); }, twoMove: onTwoMove,
     twoEnd: function (g) { S.view.touchEnd(g.cancelled ? 0 : g.vx, g.cancelled ? 0 : g.vy); }
   };
 
@@ -642,6 +900,7 @@
 
   function onCommand(name, arg) {
     var fn = COMMANDS[name];
+    closeObjMenu(); exitMoveMode();
     if (fn && S.opened && !TrainQuizUi.isOpen()) { fn(arg, nowMs()); processEvents(nowMs()); syncHud(); wake(); }
   }
 
@@ -716,6 +975,7 @@
     if (busy) { var act = TrainReact.active(); scene.xforms = act.xforms; scene.fx = act.fx; scene.bubbles = act.bubbles; }
     else { scene.xforms = null; scene.fx = null; scene.bubbles = null; }
     scene.showOpenEnds = canDragEnds();
+    scene.selectedStruct = S.moveTarget || (S.objMenu ? S.objMenu.st : null);
     more = TrainDraw.frame(scene, S.view, tMs);
     syncChug(); syncHud();
     var hudBusy = S.input.activeCount() > 0;
@@ -724,7 +984,7 @@
       S.hudBusyObj.busy = hudBusy;
       TrainHud.setState(S.hudBusyObj);
     }
-    if (S.game.running || tMs < S.riderAnimUntil || moved || viewMoved || more || busy || S.marks.length || S.view.isMoving() || S.drag.mode === 'endpoint') { S.idle = 0; }
+    if (S.game.running || tMs < S.riderAnimUntil || moved || viewMoved || more || busy || S.marks.length || S.view.isMoving() || S.drag.mode === 'endpoint' || S.moveTarget || S.objMenu) { S.idle = 0; }
     else { S.idle++; }
     if (S.idle < IDLE_FRAMES) { S.rafId = requestAnimationFrame(frame); }
   }
@@ -873,6 +1133,43 @@
       secondAnytime: function () { return S.hand || !drawOn() || S.drag.mode === 'endpoint'; }
     });
     S.input.attach(canvas, function (list) { handle(list, nowMs()); });
+    canvas.addEventListener('pointerdown', function (e) {
+      var lay;
+      S.lp.pointers[e.pointerId] = true;
+      S.lp.count = countLpPointers();
+      if (S.objMenu) { S.menuDismissedOnDown = true; closeObjMenu(); }
+      else { S.menuDismissedOnDown = false; }
+      if (S.lp.count > 1 || S.moveTarget || !S.opened || TrainQuizUi.isOpen()) {
+        cancelLongPress(); return;
+      }
+      if ((e.width !== undefined && e.width >= PALM_WIDTH_PX) || (e.height !== undefined && e.height >= PALM_WIDTH_PX)) {
+        cancelLongPress(); return;
+      }
+      lay = TrainHud.layout(S.w, S.h);
+      if (e.clientX < lay.edgeX || e.clientX > S.w - lay.edgeX || e.clientY < lay.edgeY || e.clientY > S.h - lay.edgeY) {
+        cancelLongPress(); return;
+      }
+      cancelLongPress();
+      S.lp.id = e.pointerId; S.lp.x = e.clientX; S.lp.y = e.clientY;
+      S.lp.timer = setTimeout(onLongPressFire, LONG_PRESS_MS);
+    });
+    canvas.addEventListener('pointermove', function (e) {
+      var dx, dy;
+      if (S.lp.timer && S.lp.id === e.pointerId) {
+        dx = e.clientX - S.lp.x; dy = e.clientY - S.lp.y;
+        if (dx * dx + dy * dy >= LONG_MOVE_PX * LONG_MOVE_PX) { cancelLongPress(); }
+      }
+    });
+    canvas.addEventListener('pointerup', function (e) {
+      delete S.lp.pointers[e.pointerId];
+      S.lp.count = countLpPointers();
+      if (S.lp.id === e.pointerId) { cancelLongPress(); }
+    });
+    canvas.addEventListener('pointercancel', function (e) {
+      delete S.lp.pointers[e.pointerId];
+      S.lp.count = countLpPointers();
+      if (S.lp.id === e.pointerId) { cancelLongPress(); }
+    });
     TrainHud.init($('hudRoot'), onCommand);
     if (window.TrainTutorial && TrainTutorial.init) {
       TrainTutorial.init({
@@ -933,7 +1230,7 @@
     initOnce();
     if (S.tutTimer) { clearTimeout(S.tutTimer); S.tutTimer = 0; }
     if (window.TrainTutorial) { TrainTutorial.stop(); }
-    endMission(); clearMarks();
+    endMission(); clearMarks(); closeObjMenu(); exitMoveMode(); cancelLongPress(); S.lp.pointers = {}; S.lp.count = 0; S.menuDismissedOnDown = false;
     S.store = opt.store; S.slot = opt.slot; S.onHome = opt.onHome || null;
     S.tool = drawOn() ? 'draw' : 'piece'; S.piece = 'smart'; S.hand = false; S.dir = 1; S.chugOn = false; clearEndDrag(); S.stationIdx = -1;   // 도구 상태는 저장하지 않으니 옛 선 긋기 상태가 와도 스마트 조각 놓기로 시작
     S.riderAnimUntil = 0;
@@ -970,6 +1267,7 @@
   function pause() {
     if (!S.opened) { return; }
     TrainQuizUi.close();
+    closeObjMenu(); exitMoveMode(); cancelLongPress(); S.lp.pointers = {}; S.lp.count = 0;
     if (S.game.stroking()) { S.game.strokeEnd(); S.sched.markTrack(); }
     clearEndDrag(); S.input.cancelAll();
     S.sched.flush();
@@ -984,7 +1282,7 @@
     if (S.chugOn) { TrainSound.chug(0); S.chugOn = false; }
     clearInterval(S.pollId); S.pollId = 0;
     if (S.rafId) { cancelAnimationFrame(S.rafId); S.rafId = 0; }
-    endMission(); clearMarks();
+    endMission(); clearMarks(); closeObjMenu(); exitMoveMode(); cancelLongPress(); S.lp.pointers = {}; S.lp.count = 0; S.menuDismissedOnDown = false;
   }
 
   window.TrainPlay = {

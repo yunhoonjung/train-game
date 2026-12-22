@@ -9,9 +9,10 @@
 
    game 공개 함수(기존 100% 하위 호환 + M2 신규):
      선로 편집: strokeStart/strokeTo/strokeEnd/strokeCancel/stroking, place, tapPiece, rotate, erase, clear, setStation
+     기물 편집: structureAt(x, y), rotateStructure(x, y), moveStructure(fromX, fromY, toX, toY), removeStructure(x, y)
      되돌리기/다시하기: undo(), canUndo(), redo(), canRedo()
      스마트 배치/끝점: smartPlace(x, y, opt?), openEnds(), previewPath(end, toX, toY, opt?), commitPath(end, toX, toY, opt?)
-     읽기: get, connected, geometry, eachPiece, eachIn, component, stations, stationZone, stationAtTrack, stationComponents, stationTheme, occupied, footprint, footprintOf, ownerOf, auxAt, version, dirty
+     읽기: get, connected, geometry, eachPiece, eachIn, component, stations, stationZone, stationAtTrack, stationComponents, stationTheme, occupied, footprint, footprintOf, ownerOf, auxAt, underAt, version, dirty
      기차: startTrain, stopTrain, addTrain, removeTrain, trainCount, setTrainStyle, update, pose(i)->{x,y,angle,backward,state,style}, poses, setSpeed, reverse, hold, setKind
      분기: toggleSwitch, switchAt, exportSw
      개수: setBudget, getBudget, short
@@ -51,7 +52,7 @@
     var shape = board.shape;
     var n = board.n;
     var history = TrainHistory.create(MAX_UNDO);
-    var auxUndo = [], auxRedo = [];   // history 스택과 1:1 동기화되는 보조 점유(aux) diff 스택
+    var metaUndo = [], metaRedo = []; // history 스택과 1:1 동기화되는 {aux, under} diff 스택
     var events = [];
     var change = null;       // 편집 중: key → {piece, fx, sw}
     var stroke = null;       // {mode, saved, path, last, base, shortAt}
@@ -88,21 +89,29 @@
       if (!a || !b) { return false; }
       return a.ownerKey === b.ownerKey && a.owned === b.owned;
     }
-    function isOwnedTunnelRail(piece, auxInfo) {
+    function sameUnder(a, b) {
+      if (a === b) { return true; }
+      if (!a || !b) { return false; }
+      return a.t === b.t && a.r === b.r && !!a.fx === !!b.fx;
+    }
+    function isOwnedAuxRail(piece, auxInfo) {
       return !!(piece && auxInfo && auxInfo.owned && piece.t === 'straight');
     }
     function heldKind(piece, isFx, auxInfo) {
-      return piece && !isFx && !isOwnedTunnelRail(piece, auxInfo) ? board.kindOf(piece) : null;
+      return piece && !isFx && !isOwnedAuxRail(piece, auxInfo) ? board.kindOf(piece) : null;
+    }
+    function addHeldCost(need, sign, piece, isFx, auxInfo) {
+      var kind = heldKind(piece, isFx, auxInfo);
+      if (kind) { need[kind] += sign * board.pieceCost(piece); }
     }
     function needOf(pairs) {
-      var need = { rail: 0, obj: 0 }, k, a, b, ca, cb;
+      var need = { rail: 0, obj: 0 }, k, pair;
       for (k = 0; k < pairs.length; k++) {
-        a = heldKind(pairs[k].p0, pairs[k].fx0, pairs[k].aux0);
-        b = heldKind(pairs[k].p1, pairs[k].fx1, pairs[k].aux1);
-        ca = a ? board.pieceCost(pairs[k].p0) : 0;
-        cb = b ? board.pieceCost(pairs[k].p1) : 0;
-        if (a) { need[a] -= ca; }
-        if (b) { need[b] += cb; }
+        pair = pairs[k];
+        addHeldCost(need, -1, pair.p0, pair.fx0, pair.aux0);
+        if (pair.u0) { addHeldCost(need, -1, pair.u0, pair.u0.fx, null); }
+        addHeldCost(need, 1, pair.p1, pair.fx1, pair.aux1);
+        if (pair.u1) { addHeldCost(need, 1, pair.u1, pair.u1.fx, null); }
       }
       return need;
     }
@@ -127,15 +136,18 @@
       }
       return map;
     }
-    function pairsFromCells(cells, back, auxDiff) {
-      var aMap = auxMapFromDiff(auxDiff);
+    function pairsFromCells(cells, back, metaDiff) {
+      var aMap = auxMapFromDiff(metaDiff && metaDiff.aux);
+      var uMap = auxMapFromDiff(metaDiff && metaDiff.under);
       return cells.map(function (c) {
-        var ae = aMap[board.keyOf(c.x, c.y)];
-        var ab = ae ? ae.before : null;
-        var aa = ae ? ae.after : null;
+        var key = board.keyOf(c.x, c.y);
+        var ae = aMap[key], ue = uMap[key];
+        var ab = ae ? ae.before : null, aa = ae ? ae.after : null;
+        var ub = ue ? ue.before : board.underAt(c.x, c.y);
+        var ua = ue ? ue.after : board.underAt(c.x, c.y);
         return back
-          ? { p0: c.after, fx0: c.fxAfter, aux0: aa, p1: c.before, fx1: c.fxBefore, aux1: ab }
-          : { p0: c.before, fx0: c.fxBefore, aux0: ab, p1: c.after, fx1: c.fxAfter, aux1: aa };
+          ? { p0: c.after, fx0: c.fxAfter, aux0: aa, u0: ua, p1: c.before, fx1: c.fxBefore, aux1: ab, u1: ub }
+          : { p0: c.before, fx0: c.fxBefore, aux0: ab, u0: ub, p1: c.after, fx1: c.fxAfter, aux1: aa, u1: ua };
       });
     }
 
@@ -145,7 +157,8 @@
         piece: board.get(x, y),
         fx: board.isFixed(x, y),
         sw: sim.snapshotSwitch(x, y),
-        aux: board.auxAt(x, y)
+        aux: board.auxAt(x, y),
+        under: board.underAt(x, y)
       };
     }
 
@@ -166,6 +179,18 @@
       if (!board.inside(ax, ay)) { return; }
       recordSnap(ax, ay);
       board.clearAux(ax, ay);
+    }
+
+    function setUnderCell(x, y, info) {
+      if (!board.inside(x, y)) { return; }
+      recordSnap(x, y);
+      board.setUnder(x, y, info);
+    }
+
+    function clearUnderCell(x, y) {
+      if (!board.inside(x, y)) { return; }
+      recordSnap(x, y);
+      board.clearUnder(x, y);
     }
 
     function put(x, y, piece, fxFlag, restoreSw) {
@@ -200,15 +225,11 @@
         c = fp[k];
         if (c.x === x && c.y === y) { continue; }
         ep = board.get(c.x, c.y);
-        if (type === 'tunnel') {
-          if (!ep) {
-            put(c.x, c.y, board.makePiece('straight', r % 2, null), false, null);
-            setAuxCell(c.x, c.y, x, y, true);
-          } else {
-            setAuxCell(c.x, c.y, x, y, false);
-          }
+        if (!ep) {
+          put(c.x, c.y, board.makePiece('straight', r % 2, null), false, null);
+          setAuxCell(c.x, c.y, x, y, true);
         } else {
-          setAuxCell(c.x, c.y, x, y, !ep);
+          setAuxCell(c.x, c.y, x, y, false);
         }
       }
     }
@@ -246,6 +267,20 @@
       return list;
     }
 
+    function diffUnder(saved) {
+      var keys = [], list = [], k, key, x, y, before, now;
+      for (k in saved) { if (has(saved, k)) { keys.push(+k); } }
+      keys.sort(byNumber);
+      for (k = 0; k < keys.length; k++) {
+        key = keys[k]; x = board.keyX(key); y = board.keyY(key);
+        before = saved[key].under || null; now = board.underAt(x, y);
+        if (!sameUnder(before, now)) {
+          list.push({ x: x, y: y, before: before, after: now });
+        }
+      }
+      return list;
+    }
+
     function restoreAux(auxDiff, mode) {
       var k, a, info;
       if (!auxDiff) { return; }
@@ -257,6 +292,23 @@
       }
     }
 
+    function restoreUnder(underDiff, mode) {
+      var k, u, info;
+      if (!underDiff) { return; }
+      for (k = 0; k < underDiff.length; k++) {
+        u = underDiff[k];
+        info = mode === 'undo' ? u.before : u.after;
+        if (info) { board.setUnder(u.x, u.y, info); }
+        else { board.clearUnder(u.x, u.y); }
+      }
+    }
+
+    function restoreMeta(metaDiff, mode) {
+      if (!metaDiff) { return; }
+      restoreAux(metaDiff.aux, mode);
+      restoreUnder(metaDiff.under, mode);
+    }
+
     function restoreSaved(saved) {
       var k, key, snap, x, y;
       for (k in saved) {
@@ -266,6 +318,8 @@
           put(x, y, snap.piece, snap.fx, snap.sw);
           if (snap.aux) { board.setAux(x, y, snap.aux.px, snap.aux.py, snap.aux.owned); }
           else { board.clearAux(x, y); }
+          if (snap.under) { board.setUnder(x, y, snap.under); }
+          else { board.clearUnder(x, y); }
         }
       }
     }
@@ -286,19 +340,19 @@
       }
     }
 
-    function commit(kind, cells, need, auxDiff) {
+    function commit(kind, cells, need, metaDiff) {
       var delta = need ? { rail: -need.rail, obj: -need.obj } : { rail: 0, obj: 0 };
       history.push({ kind: kind, cells: cells, budgetDelta: delta });
-      auxUndo.push(auxDiff || []);
-      if (auxUndo.length > MAX_UNDO) { auxUndo.shift(); }
-      auxRedo.length = 0;
+      metaUndo.push(metaDiff || { aux: [], under: [] });
+      if (metaUndo.length > MAX_UNDO) { metaUndo.shift(); }
+      metaRedo.length = 0;
       touched();
       sim.clearLoops();
       emit({ type: 'edit', kind: kind, x: cells[0].x, y: cells[0].y });
       if (kind === 'place' || kind === 'turn') { emitNotePreviews(cells); }
     }
 
-    function restoreCells(cells, mode, auxDiff) {
+    function restoreCells(cells, mode, metaDiff) {
       var k, c;
       if (mode === 'undo') {
         for (k = cells.length - 1; k >= 0; k--) {
@@ -311,29 +365,29 @@
           put(c.x, c.y, c.after, c.fxAfter, c.swAfter);
         }
       }
-      restoreAux(auxDiff, mode);
+      restoreMeta(metaDiff, mode);
     }
 
     function edit(kind, fn) {
-      var cells, auxDiff, need, lack;
+      var cells, metaDiff, need, lack;
       game.strokeEnd();
       change = {};
       fn();
       cells = diffCells(change);
-      auxDiff = diffAux(change);
+      metaDiff = { aux: diffAux(change), under: diffUnder(change) };
       change = null;
-      if (!cells.length) { restoreAux(auxDiff, 'undo'); return false; }
-      need = needOf(pairsFromCells(cells, false, auxDiff));
+      if (!cells.length) { restoreMeta(metaDiff, 'undo'); return false; }
+      need = needOf(pairsFromCells(cells, false, metaDiff));
       if (bud) {
         lack = lacking(need, bud);
         if (lack) {
-          restoreCells(cells, 'undo', auxDiff);
+          restoreCells(cells, 'undo', metaDiff);
           emit({ type: 'short', kind: lack });
           return false;
         }
         applyNeed(bud, need);
       }
-      commit(kind, cells, need, auxDiff);
+      commit(kind, cells, need, metaDiff);
       return true;
     }
 
@@ -422,8 +476,10 @@
           var owner = board.ownerOf(c.x, c.y);
           if (owner) {
             releaseOwnedAux(owner.x, owner.y);
+            clearUnderCell(owner.x, owner.y);
             putAt(owner, null, false, null);
           } else {
+            clearUnderCell(c.x, c.y);
             putAt(c, null, false, null);
           }
         });
@@ -438,8 +494,8 @@
           key = +k; snap = stroke.saved[key];
           x = board.keyX(key); y = board.keyY(key);
           pairs.push({
-            p0: snap.piece, fx0: snap.fx, aux0: snap.aux || null,
-            p1: board.get(x, y), fx1: board.isFixed(x, y), aux1: board.auxAt(x, y)
+            p0: snap.piece, fx0: snap.fx, aux0: snap.aux || null, u0: snap.under || null,
+            p1: board.get(x, y), fx1: board.isFixed(x, y), aux1: board.auxAt(x, y), u1: board.underAt(x, y)
           });
         }
       }
@@ -559,12 +615,13 @@
     game.strokeEnd = function () {
       if (!stroke) { return false; }
       if (stroke.mode === 'draw') { closeLoop(); }
-      var s = stroke, cells = diffCells(s.saved), auxDiff = diffAux(s.saved);
-      var need = needOf(pairsFromCells(cells, false, auxDiff));
+      var s = stroke, cells = diffCells(s.saved);
+      var metaDiff = { aux: diffAux(s.saved), under: diffUnder(s.saved) };
+      var need = needOf(pairsFromCells(cells, false, metaDiff));
       stroke = null;
-      if (!cells.length) { restoreAux(auxDiff, 'undo'); sim.syncAll(); return false; }
+      if (!cells.length) { restoreMeta(metaDiff, 'undo'); sim.syncAll(); return false; }
       if (s.mode === 'draw') { sim.setLastStart(s.path[0]); }
-      commit(s.mode === 'erase' ? 'erase' : 'stroke', cells, need, auxDiff);
+      commit(s.mode === 'erase' ? 'erase' : 'stroke', cells, need, metaDiff);
       return true;
     };
     game.strokeCancel = function () {
@@ -580,20 +637,34 @@
 
     // ---- 조각 놓기, 돌리기, 지우기, 스마트 배치 ----
     function placeAs(kind, x, y, type, rot, opt) {
-      var count, r, old, sec, ownerP, ign;
+      var count, r, old, oldFx, sec, ownerP, ign;
       if (!board.inside(x, y) || !has(shape.pieces, type)) { return false; }
       count = board.rotations(type);
-      r = isNum(rot) ? ((Math.round(rot) % count) + count) % count : board.bestRotation(x, y, type, opt && opt.blockedFn);
+      old = board.get(x, y);
+      oldFx = board.isFixed(x, y);
       if (board.isMulti(type)) {
-        old = board.get(x, y);
+        if (isNum(rot)) {
+          r = ((Math.round(rot) % count) + count) % count;
+        } else if (old && (old.t === 'straight' || old.t === 'mu')) {
+          r = old.r % 2;
+        } else {
+          r = board.bestRotation(x, y, type, opt && opt.blockedFn);
+        }
         ign = old && board.isMulti(old) ? board.keyOf(x, y) : -1;
         if (!board.canPlaceFootprint(x, y, type, r, ign, opt && opt.blockedFn)) { return false; }
         return edit(kind, function () {
-          releaseOwnedAux(x, y);
-          put(x, y, board.makePiece(type, r, board.get(x, y)));
+          if (old && (old.t === 'straight' || old.t === 'mu')) {
+            setUnderCell(x, y, { t: old.t, r: old.r % 2, fx: oldFx });
+          } else if (old && board.isMulti(old)) {
+            releaseOwnedAux(x, y);
+          } else {
+            clearUnderCell(x, y);
+          }
+          put(x, y, board.makePiece(type, r, old));
           claimMultiAux(x, y, type, r);
         });
       }
+      r = isNum(rot) ? ((Math.round(rot) % count) + count) % count : board.bestRotation(x, y, type, opt && opt.blockedFn);
       sec = board.auxAt(x, y);
       if (sec) {
         ownerP = board.get(sec.px, sec.py);
@@ -603,14 +674,14 @@
         }
         return edit(kind, function () {
           if (type === 'straight') { lastDir = r % 2; }
-          put(x, y, board.makePiece(type, r, board.get(x, y)));
+          put(x, y, board.makePiece(type, r, old));
           setAuxCell(x, y, sec.px, sec.py, false);
         });
       }
       return edit(kind, function () {
-        if (board.isMulti(board.get(x, y))) { releaseOwnedAux(x, y); }
+        if (board.isMulti(old)) { releaseOwnedAux(x, y); clearUnderCell(x, y); }
         if (type === 'straight') { lastDir = r % 2; }
-        put(x, y, board.makePiece(type, r, board.get(x, y)));
+        put(x, y, board.makePiece(type, r, old));
       });
     }
 
@@ -638,9 +709,9 @@
       }
       p = board.get(x, y);
       if (p && p.t === type) { return game.rotate(x, y); }
-      if (p && shape.pieces[type].onStraight) {
+      if (p && (shape.pieces[type].onStraight || type === 'grandStation')) {
         if (board.pieceLinks(p).length > 1) { return false; }
-        if (board.isStraightLike(p)) { return placeAs('place', x, y, type, p.r); }
+        if (board.isStraightLike(p)) { return placeAs('place', x, y, type, p.r % 2); }
         if (board.connectedEnds({ x: x, y: y }).length > 1) { return false; }
       }
       return game.place(x, y, type);
@@ -759,6 +830,74 @@
       return { committed: ok, count: ok ? prev.cells.length : 0, short: prev.short, snapped: prev.snapped };
     };
 
+    game.structureAt = board.structureAt;
+
+    game.rotateStructure = function (x, y) {
+      var st = board.structureAt(x, y);
+      if (!st || !st.rotatable) { return false; }
+      if (sim.running && sim.footprintOccupied(st.x, st.y)) { return false; }
+      return placeAs('turn', st.x, st.y, st.t, (st.r + 1) % 2);
+    };
+
+    game.removeStructure = function (x, y) {
+      var st = board.structureAt(x, y), u;
+      if (!st) { return false; }
+      if (sim.running && sim.footprintOccupied(st.x, st.y)) { return false; }
+      return edit('erase', function () {
+        u = board.underAt(st.x, st.y);
+        releaseOwnedAux(st.x, st.y);
+        if (u) {
+          put(st.x, st.y, board.makePiece(u.t, u.r, null), u.fx, null);
+          clearUnderCell(st.x, st.y);
+        } else {
+          clearUnderCell(st.x, st.y);
+          put(st.x, st.y, null, false, null);
+        }
+      });
+    };
+
+    game.moveStructure = function (fromX, fromY, toX, toY) {
+      var st, p, oldFx, oldUnder, destP, destFx, targetR, aborted = false, ok;
+      if (!board.inside(toX, toY)) { return false; }
+      st = board.structureAt(fromX, fromY);
+      if (!st || (st.x === toX && st.y === toY)) { return false; }
+      if (sim.running && sim.footprintOccupied(st.x, st.y)) { return false; }
+      ok = edit('move', function () {
+        p = board.get(st.x, st.y);
+        oldFx = board.isFixed(st.x, st.y);
+        oldUnder = board.underAt(st.x, st.y);
+        releaseOwnedAux(st.x, st.y);
+        if (oldUnder) {
+          put(st.x, st.y, board.makePiece(oldUnder.t, oldUnder.r, null), oldUnder.fx, null);
+          clearUnderCell(st.x, st.y);
+        } else {
+          put(st.x, st.y, null, false, null);
+        }
+        destP = board.get(toX, toY);
+        destFx = board.isFixed(toX, toY);
+        if (board.isMulti(st.t)) {
+          if (destP && destP.t !== 'straight' && destP.t !== 'mu') {
+            aborted = true; restoreSaved(change); return;
+          }
+          targetR = destP ? (destP.r % 2) : st.r;
+          if (!board.canPlaceFootprint(toX, toY, st.t, targetR, -1)) {
+            aborted = true; restoreSaved(change); return;
+          }
+          if (destP) {
+            setUnderCell(toX, toY, { t: destP.t, r: destP.r % 2, fx: destFx });
+          }
+          put(toX, toY, board.makePiece(st.t, targetR, p), oldFx, null);
+          claimMultiAux(toX, toY, st.t, targetR);
+        } else {
+          if (destP || board.auxAt(toX, toY)) {
+            aborted = true; restoreSaved(change); return;
+          }
+          put(toX, toY, board.makePiece(st.t, st.r, p), oldFx, null);
+        }
+      });
+      return !aborted && ok;
+    };
+
     game.erase = function (x, y) {
       var owner;
       if (!board.inside(x, y)) { return false; }
@@ -766,6 +905,7 @@
       if (!owner) { return false; }
       return edit('erase', function () {
         releaseOwnedAux(owner.x, owner.y);
+        clearUnderCell(owner.x, owner.y);
         put(owner.x, owner.y, null, false, null);
       });
     };
@@ -774,6 +914,7 @@
       return edit('clear', function () {
         board.eachRaw(function (x, y) {
           releaseOwnedAux(x, y);
+          clearUnderCell(x, y);
           put(x, y, null, false, null);
         });
       });
@@ -813,46 +954,46 @@
     game.canRedo = function () { return history.canRedo(); };
 
     game.undo = function () {
-      var done, auxDiff;
+      var done, metaDiff;
       if (stroke && game.strokeCancel()) { return true; }
-      auxDiff = auxUndo.length ? auxUndo[auxUndo.length - 1] : null;
+      metaDiff = metaUndo.length ? metaUndo[metaUndo.length - 1] : null;
       done = history.undo(function (entry) {
         var need, lack;
         if (bud) {
-          need = needOf(pairsFromCells(entry.cells, true, auxDiff));
+          need = needOf(pairsFromCells(entry.cells, true, metaDiff));
           lack = lacking(need, bud);
           if (lack) { emit({ type: 'short', kind: lack }); return false; }
           applyNeed(bud, need);
         }
-        restoreCells(entry.cells, 'undo', auxDiff);
+        restoreCells(entry.cells, 'undo', metaDiff);
         touched();
         sim.clearLoops();
         emit({ type: 'edit', kind: 'undo', x: entry.cells[0].x, y: entry.cells[0].y });
         return true;
       });
-      if (done && auxUndo.length) { auxRedo.push(auxUndo.pop()); }
+      if (done && metaUndo.length) { metaRedo.push(metaUndo.pop()); }
       return done;
     };
 
     game.redo = function () {
-      var done, auxDiff;
+      var done, metaDiff;
       if (stroke) { return false; }
-      auxDiff = auxRedo.length ? auxRedo[auxRedo.length - 1] : null;
+      metaDiff = metaRedo.length ? metaRedo[metaRedo.length - 1] : null;
       done = history.redo(function (entry) {
         var need, lack;
         if (bud) {
-          need = needOf(pairsFromCells(entry.cells, false, auxDiff));
+          need = needOf(pairsFromCells(entry.cells, false, metaDiff));
           lack = lacking(need, bud);
           if (lack) { emit({ type: 'short', kind: lack }); return false; }
           applyNeed(bud, need);
         }
-        restoreCells(entry.cells, 'redo', auxDiff);
+        restoreCells(entry.cells, 'redo', metaDiff);
         touched();
         sim.clearLoops();
         emit({ type: 'edit', kind: 'redo', x: entry.cells[0].x, y: entry.cells[0].y });
         return true;
       });
-      if (done && auxRedo.length) { auxUndo.push(auxRedo.pop()); }
+      if (done && metaRedo.length) { metaUndo.push(metaRedo.pop()); }
       return done;
     };
 
@@ -872,6 +1013,7 @@
     game.footprintOf = board.footprintOf;
     game.ownerOf = board.ownerOf;
     game.auxAt = board.auxAt;
+    game.underAt = board.underAt;
     game.dirty = board.dirty;
     game.component = function (x, y) { return board.component(x, y, emitJoined); };
 
@@ -903,9 +1045,10 @@
 
     // ---- 저장/불러오기 ----
     game.dump = function () {
-      var pf = board.dumpPiecesAndFixed(), ax = board.dumpAux();
+      var pf = board.dumpPiecesAndFixed(), ax = board.dumpAux(), un = board.dumpUnder();
       var out = { p: pf.p, fx: pf.fx, st: board.stations(), sw: sim.exportSw(), tr: sim.dumpTrains() };
       if (ax.length) { out.aux = ax; }
+      if (un.length) { out.under = un; }
       return out;
     };
 
@@ -915,7 +1058,7 @@
       if (stroke && bud && stroke.base) { setBud(stroke.base.rail, stroke.base.obj); }
       board.reset(board.w, board.h);
       history.clear();
-      auxUndo.length = 0; auxRedo.length = 0;
+      metaUndo.length = 0; metaRedo.length = 0;
       change = null; stroke = null; events = [];
       sim.resetSw();
       sim.resetTrains();
@@ -927,6 +1070,7 @@
         board.setCell(x, y, piece, fxFlag);
       });
       dropped += board.loadAux(obj.aux);
+      dropped += board.loadUnder(obj.under);
       dropped += sim.loadSw(obj.sw);
       dropped += sim.loadTrains(obj.tr);
       syncSimProps();

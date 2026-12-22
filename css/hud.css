@@ -371,3 +371,65 @@ html[data-profile="phone-portrait"] .hud-dock .hud-go { width: 48px; height: 48p
 .hud-tap2 { -webkit-animation: hudTap 1600ms ease-in-out 2; animation: hudTap 1600ms ease-in-out 2; }
 @-webkit-keyframes hudTap { 0% { opacity: 0; -webkit-transform: translate(12px,20px); } 15% { opacity: 1; -webkit-transform: translate(0,5px); } 30% { -webkit-transform: translate(0,0); } 45% { -webkit-transform: translate(0,7px); } 60% { -webkit-transform: translate(0,0); } 75% { opacity: 1; -webkit-transform: translate(0,5px); } 100% { opacity: 0; -webkit-transform: translate(12px,20px); } }
 @keyframes hudTap { 0% { opacity: 0; transform: translate(12px,20px); } 15% { opacity: 1; transform: translate(0,5px); } 30% { transform: translate(0,0); } 45% { transform: translate(0,7px); } 60% { transform: translate(0,0); } 75% { opacity: 1; transform: translate(0,5px); } 100% { opacity: 0; transform: translate(12px,20px); } }
+
+/* ---- 지형 기물 롱클릭 플로팅 미니 메뉴 (.pl-obj-menu) & 이동 토스트 ---- */
+.pl-obj-menu {
+  position: fixed; z-index: 55; box-sizing: border-box;
+  display: flex; flex-direction: row; align-items: center; justify-content: center;
+  padding: 6px; border-radius: 22px;
+  border: 1.5px solid rgba(255, 255, 255, 0.94);
+  background: rgba(255, 252, 245, 0.96);
+  box-shadow: 0 12px 28px rgba(68, 52, 34, 0.22), inset 0 2px 0 rgba(255, 255, 255, 0.98);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  pointer-events: auto;
+  -webkit-animation: plMenuPop 150ms cubic-bezier(0.22, 1.25, 0.45, 1);
+  animation: plMenuPop 150ms cubic-bezier(0.22, 1.25, 0.45, 1);
+}
+@-webkit-keyframes plMenuPop { 0% { opacity: 0; -webkit-transform: scale(0.88) translateY(6px); } 100% { opacity: 1; -webkit-transform: scale(1) translateY(0); } }
+@keyframes plMenuPop { 0% { opacity: 0; transform: scale(0.88) translateY(6px); } 100% { opacity: 1; transform: scale(1) translateY(0); } }
+
+.pl-obj-btn {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-width: 52px; min-height: 48px; padding: 6px 10px; margin: 0 3px;
+  box-sizing: border-box; border-radius: 16px;
+  border: 1.5px solid rgba(255, 255, 255, 0.92);
+  background: rgba(255, 250, 238, 0.92);
+  box-shadow: 0 3px 10px rgba(68, 52, 34, 0.12), inset 0 1.5px 0 rgba(255, 255, 255, 0.95);
+  color: #443422; cursor: pointer; pointer-events: auto;
+  -webkit-tap-highlight-color: rgba(0,0,0,0); touch-action: none;
+  -webkit-transition: -webkit-transform 110ms ease-out, background 110ms ease-out;
+  transition: transform 110ms ease-out, background 110ms ease-out;
+}
+.pl-obj-btn.hud-down {
+  -webkit-transform: scale(0.92) translateY(1px); transform: scale(0.92) translateY(1px);
+  background: #ffefc7;
+}
+.pl-obj-rot { color: #1976d2; }
+.pl-obj-move { color: #2e7d32; }
+.pl-obj-del {
+  color: #d32f2f;
+  background: rgba(255, 240, 238, 0.94);
+  border-color: rgba(255, 210, 205, 0.95);
+}
+.pl-obj-del.hud-down { background: #ffd8d4; }
+
+.pl-obj-ico {
+  width: 22px; height: 22px; display: flex; align-items: center; justify-content: center;
+  margin-bottom: 2px; pointer-events: none;
+}
+.pl-obj-ico svg { display: block; width: 100%; height: 100%; pointer-events: none; }
+.pl-obj-lbl {
+  font: 900 11px/1 var(--font-ui); color: inherit; white-space: nowrap; pointer-events: none;
+}
+
+.pl-move-toast {
+  position: fixed; left: 50%; top: 58px; top: calc(var(--safe-t) + var(--top-bar-h) + 10px);
+  z-index: 54; padding: 8px 18px; border-radius: 999px;
+  -webkit-transform: translateX(-50%); transform: translateX(-50%);
+  border: 1.5px solid rgba(255, 255, 255, 0.94);
+  background: -webkit-linear-gradient(145deg, #fffdf4 0%, #ffefc7 100%);
+  background: linear-gradient(145deg, #fffdf4 0%, #ffefc7 100%);
+  box-shadow: 0 8px 22px rgba(68, 52, 34, 0.18), 0 0 0 3px rgba(255, 193, 7, 0.35);
+  color: #443422; font: 900 14px/1.2 var(--font-ui); white-space: nowrap;
+  pointer-events: none;
+}

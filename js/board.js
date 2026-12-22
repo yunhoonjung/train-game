@@ -10,7 +10,7 @@
      SHAPES, ICON_COUNT, NAME_MAX, NOTE_COUNT, LEGACY_Y
      linkGeometry(shape, a, b), pointAt(geometry, f)
      pieceLinks(shape, piece), rotations(shape, type), samePiece(a, b)
-     footprint(x, y, t, r)           다중 칸 발자국 [{x, y}, ...] (station/tunnel 2칸, grandStation 3칸, r%2 가로/세로)
+     footprint(x, y, t, r)           다중 칸 발자국 [{x, y}, ...] (station/tunnel 2칸, grandStation 3×2/2×3 6칸, r%2 가로/세로)
      specFromMask(mask, opt?)        4방향 비트마스크(N1,E2,S4,W8) → {t, r} (16케이스 진리표)
      makeRng(seed)                   seed 정수 → function() 0 이상 1 미만
 
@@ -18,6 +18,7 @@
      inside(x, y), get(x, y), setCell(x, y, piece, isFx), isFixed(x, y)
      footprint(x, y, t, r), footprintOf(x, y), isMulti(typeOrPiece), canPlaceFootprint(x, y, type, r, ignoreOwnerKey?, blockedFn?)
      auxAt(x, y), ownerOf(x, y), setAux(ax, ay, px, py, owned), clearAux(ax, ay), auxCellsOf(px, py)
+     underAt(x, y), setUnder(x, y, info), clearUnder(x, y), structureAt(x, y)
      eachPiece(fn), eachIn(x0, y0, x1, y1, fn), stations(), nearestTrack(px, py)
      opp(d), exitFor(x, y, from), facing(x, y, d), connected(x, y, d), connectedEnds(c)
      dirTo(a, b), swDef(p), openLinks(p, s), isStraightLike(p), kindOf(p), isStation(p)
@@ -29,7 +30,7 @@
      openEnds()                      열린 끝점 배열 [{x, y, dir, ux, uy, px, py, ringX, ringY, nx, ny}]
      previewPath(startEnd, toX, toY, opt?)  직교 최단(회피) 경로 및 스냅/예산 계산
      isGrandStation(p), pieceCost(p), stationTheme(x, y), stationZone(x, y), stationAtTrack(x, y), stationComponents(x, y)
-     loadPieces(list, fixed, fxList), loadStations(list), loadAux(list), dumpPiecesAndFixed(), dumpAux(), isLegacyY(x, y), reset(w, h) */
+     loadPieces(list, fixed, fxList), loadStations(list), loadAux(list), loadUnder(list), dumpPiecesAndFixed(), dumpAux(), dumpUnder(), isLegacyY(x, y), reset(w, h) */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) { module.exports = factory(require('./grid.js')); }
   else { root.TrainBoard = factory(root.TrainGrid); }
@@ -78,7 +79,7 @@
         tunnel: { links: [[1, 3]], no: 3, onStraight: true, c: 'obj', fp: [[0, 0], [1, 0]] },
         cross: { links: [[1, 3], [0, 2]], no: 4, c: 'rail', sw: { states: [[[1, 3], [0, 2]], [[0, 3], [1, 2]], [[0, 1], [2, 3]]] } },
         mu: { links: [[1, 3]], no: 8, onStraight: true, c: 'rail', note: true },
-        grandStation: { links: [[1, 3]], no: 9, station: true, grand: true, c: 'obj', budgetCost: 2, fp: [[-1, 0], [0, 0], [1, 0]] }
+        grandStation: { links: [[1, 3]], no: 9, station: true, grand: true, c: 'obj', budgetCost: 2, fp: [[0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [2, 1]] }
       },
       cross: 'cross',
       byTurn: { 1: 'curve', 2: 'straight' },
@@ -141,7 +142,10 @@
     return (((ri % 2) + 2) % 2) === 1;
   }
 
-  /* 다중 칸 발자국 [{x, y}, ...]. station/tunnel은 가로/세로 2칸, grandStation은 가로/세로 3칸. */
+  var STRUCTURE_TYPES = { station: 1, grandStation: 1, tunnel: 1, house: 1, tree: 1, pond: 1 };
+  var ROTATABLE_TYPES = { station: 1, grandStation: 1, tunnel: 1 };
+
+  /* 다중 칸 발자국 [{x, y}, ...]. station/tunnel은 가로/세로 2칸, grandStation은 가로 3×2 / 세로 2×3(6칸). */
   function footprint(x, y, t, r, shapeOpt) {
     var shape = shapeOpt || SHAPES.square;
     var def = t && has(shape.pieces, t) ? shape.pieces[t] : null;
@@ -271,6 +275,7 @@
     var stationKeys = {};
     var fixedKeys = {};            // 명시적 fixed 칸 맵 (key → true)
     var aux = {};                  // 보조 점유 맵 (secKey → {owner: primKey, owned: bool})
+    var under = {};                // 기물 아래 오버랩된 원본 직선 레일 (key → {t, r, fx})
     var legacyY = {};              // 불러오다 곧은 레일로 바꾼 옛 Y분기 칸 번호
     var comp = {}, compNext = 0, compDirty = true;
     var dirtyBox = null;
@@ -339,6 +344,30 @@
       out.sort(function (a, b) { return keyOf(a.x, a.y) - keyOf(b.x, b.y); });
       return out;
     }
+    function underAt(x, y) {
+      var key = keyOf(x, y), entry;
+      if (!inside(x, y) || !has(under, key)) { return null; }
+      entry = under[key];
+      return { t: entry.t, r: entry.r, fx: !!entry.fx };
+    }
+    function setUnder(x, y, info) {
+      if (!inside(x, y) || !info) { return; }
+      under[keyOf(x, y)] = { t: info.t, r: normVert(info.r) ? 1 : 0, fx: !!info.fx };
+    }
+    function clearUnder(x, y) {
+      var key = keyOf(x, y);
+      if (!inside(x, y) || !has(under, key)) { return; }
+      delete under[key];
+    }
+    function structureAt(x, y) {
+      var own, p;
+      if (!inside(x, y)) { return null; }
+      own = ownerOf(x, y);
+      if (!own) { return null; }
+      p = get(own.x, own.y);
+      if (!p || !has(STRUCTURE_TYPES, p.t)) { return null; }
+      return { x: own.x, y: own.y, t: p.t, r: p.r, rotatable: has(ROTATABLE_TYPES, p.t) };
+    }
     function isAlignedStraight(p, r) {
       return !!(p && (p.t === 'straight' || p.t === 'mu') && normVert(p.r) === normVert(r));
     }
@@ -363,8 +392,8 @@
         if (c.x === x && c.y === y) { continue; }
         ep = get(c.x, c.y);
         if (!ep) { continue; }
-        if (sec && sec.owner === ign && ign >= 0) { continue; }
-        if (isMulti(ep) || shape.pieces[type].grand) { return false; }
+        if (sec && sec.owner === ign && ign >= 0 && sec.owned) { continue; }
+        if (isMulti(ep)) { return false; }
         if (!isAlignedStraight(ep, r)) { return false; }
       }
       return true;
@@ -384,13 +413,13 @@
       fp = boardFootprint(x, y, p.t, p.r);
       if (isGrandStation(p)) {
         if (vert) {
-          for (d = -1; d <= 1; d++) { tracks.push({ x: x - 1, y: y + d, track: 'left' }); }
-          for (d = -1; d <= 1; d++) { tracks.push({ x: x + 1, y: y + d, track: 'right' }); }
-          return { x: x, y: y, width: 1, height: 3, vertical: true, grand: true, cols: [x - 1, x + 1], tracks: tracks, footprint: fp };
+          for (d = 0; d < 3; d++) { tracks.push({ x: x, y: y + d, track: 'left' }); }
+          for (d = 0; d < 3; d++) { tracks.push({ x: x + 1, y: y + d, track: 'right' }); }
+          return { x: x, y: y, width: 2, height: 3, vertical: true, grand: true, cols: [x, x + 1], tracks: tracks, footprint: fp };
         }
-        for (d = -1; d <= 1; d++) { tracks.push({ x: x + d, y: y - 1, track: 'upper' }); }
-        for (d = -1; d <= 1; d++) { tracks.push({ x: x + d, y: y + 1, track: 'lower' }); }
-        return { x: x, y: y, width: 3, height: 1, vertical: false, grand: true, rows: [y - 1, y + 1], tracks: tracks, footprint: fp };
+        for (d = 0; d < 3; d++) { tracks.push({ x: x + d, y: y, track: 'upper' }); }
+        for (d = 0; d < 3; d++) { tracks.push({ x: x + d, y: y + 1, track: 'lower' }); }
+        return { x: x, y: y, width: 3, height: 2, vertical: false, grand: true, rows: [y, y + 1], tracks: tracks, footprint: fp };
       }
       if (vert) {
         return {
@@ -404,44 +433,41 @@
       };
     }
     function stationAtTrack(x, y) {
-      var p, sy, sx, rIdx, cIdx, dxs = [0, -1, 1], dys = [1, -1], cur;
+      var p, cur, sec, ox, oy, ownerP, midX, midY, dx, dy;
       if (!inside(x, y)) { return null; }
       cur = get(x, y);
+      // 대형역(3×2 / 2×3) 평행 복선 보조 칸: 가운데 칸(dx===1 또는 dy===1)에서 각 선로 정차
+      sec = has(aux, keyOf(x, y)) ? aux[keyOf(x, y)] : null;
+      if (sec) {
+        ox = keyX(sec.owner); oy = keyY(sec.owner);
+        ownerP = get(ox, oy);
+        if (isGrandStation(ownerP)) {
+          dx = x - ox; dy = y - oy;
+          if (normVert(ownerP.r)) {
+            return {
+              x: ox, y: oy, key: sec.owner, grand: true, primary: false,
+              stopCell: dy === 1, track: dx === 0 ? 'left' : 'right'
+            };
+          }
+          return {
+            x: ox, y: oy, key: sec.owner, grand: true, primary: false,
+            stopCell: dx === 1, track: dy === 0 ? 'upper' : 'lower'
+          };
+        }
+      }
       if (isStation(cur)) {
+        if (isGrandStation(cur)) {
+          midX = normVert(cur.r) ? x : x + 1;
+          midY = normVert(cur.r) ? y + 1 : y;
+          return {
+            x: x, y: y, key: keyOf(x, y), grand: true, primary: true,
+            stopCell: !isOwnedBy(midX, midY, x, y), track: normVert(cur.r) ? 'left' : 'upper'
+          };
+        }
         return {
-          x: x, y: y, key: keyOf(x, y), grand: isGrandStation(cur), primary: true, stopCell: true,
-          track: isGrandStation(cur) ? 'center' : 'main'
+          x: x, y: y, key: keyOf(x, y), grand: false, primary: true, stopCell: true,
+          track: 'main'
         };
-      }
-      // 가로 대형역(r%2===0): 위(y-1)·아래(y+1) 복선 선로 정차
-      for (rIdx = 0; rIdx < dys.length; rIdx++) {
-        sy = y + dys[rIdx];
-        for (cIdx = 0; cIdx < dxs.length; cIdx++) {
-          sx = x + dxs[cIdx];
-          if (!inside(sx, sy)) { continue; }
-          p = get(sx, sy);
-          if (isGrandStation(p) && !normVert(p.r)) {
-            return {
-              x: sx, y: sy, key: keyOf(sx, sy), grand: true, primary: false,
-              stopCell: cIdx === 0, track: dys[rIdx] === 1 ? 'upper' : 'lower'
-            };
-          }
-        }
-      }
-      // 세로 대형역(r%2===1): 좌(x-1)·우(x+1) 복선 선로 동시 정차
-      for (cIdx = 0; cIdx < dys.length; cIdx++) {
-        sx = x + dys[cIdx];
-        for (rIdx = 0; rIdx < dxs.length; rIdx++) {
-          sy = y + dxs[rIdx];
-          if (!inside(sx, sy)) { continue; }
-          p = get(sx, sy);
-          if (isGrandStation(p) && normVert(p.r)) {
-            return {
-              x: sx, y: sy, key: keyOf(sx, sy), grand: true, primary: false,
-              stopCell: rIdx === 0, track: dys[cIdx] === 1 ? 'left' : 'right'
-            };
-          }
-        }
       }
       // 가로 일반역(r%2===0): 우측 보조 칸 (x+1, y)
       if (inside(x - 1, y)) {
@@ -567,24 +593,31 @@
     }
 
     function bestRotation(x, y, type, blockedFn) {
-      var count = rotations(shape, type), best = 0, bestScore = -1, bestValid = false, r, score, valid, p0, ign, k;
+      var count = rotations(shape, type), best = 0, bestScore = -1, bestValid = false;
+      var r, score, valid, p0, ign, fp, k, c, ep, links, d;
       p0 = get(x, y);
       ign = p0 && isMulti(p0) ? keyOf(x, y) : -1;
-      function add(l) { score += (facing(x, y, l[0]) ? 1 : 0) + (facing(x, y, l[1]) ? 1 : 0); }
       for (r = 0; r < count; r++) {
         score = 0;
-        if (shape.pieces[type].grand) {
-          for (k = -1; k <= 1; k++) {
-            if (!normVert(r)) {
-              if (inside(x + k, y - 1) && get(x + k, y - 1)) { score++; }
-              if (inside(x + k, y + 1) && get(x + k, y + 1)) { score++; }
-            } else {
-              if (inside(x - 1, y + k) && get(x - 1, y + k)) { score++; }
-              if (inside(x + 1, y + k) && get(x + 1, y + k)) { score++; }
+        if (isMulti(type)) {
+          if (p0 && (p0.t === 'straight' || p0.t === 'mu') && normVert(r) === normVert(p0.r)) {
+            score += 100;
+          }
+          fp = boardFootprint(x, y, type, r);
+          links = pieceLinks(shape, { t: 'straight', r: r % 2 });
+          for (k = 0; k < fp.length; k++) {
+            c = fp[k];
+            if (!inside(c.x, c.y)) { continue; }
+            ep = get(c.x, c.y);
+            if (ep && isAlignedStraight(ep, r) && !(c.x === x && c.y === y)) { score += 10; }
+            for (d = 0; d < links[0].length; d++) {
+              if (facing(c.x, c.y, links[0][d])) { score += 1; }
             }
           }
         } else {
-          pieceLinks(shape, { t: type, r: r }).forEach(add);
+          pieceLinks(shape, { t: type, r: r }).forEach(function (l) {
+            score += (facing(x, y, l[0]) ? 1 : 0) + (facing(x, y, l[1]) ? 1 : 0);
+          });
         }
         valid = !isMulti(type) || canPlaceFootprint(x, y, type, r, ign, blockedFn);
         if ((valid && !bestValid) || (valid === bestValid && score > bestScore)) {
@@ -726,12 +759,18 @@
     function openEnds() {
       var out = [];
       grid.each(function (x, y, p) {
-        var dirs = portDirsOf(x, y, p), k, dir, u, nx, ny;
+        var myKey = keyOf(x, y);
+        var myOwn = has(aux, myKey) ? aux[myKey].owner : (isMulti(p) ? myKey : -1);
+        var dirs = portDirsOf(x, y, p), k, dir, u, nx, ny, nKey, np, nOwn;
         for (k = 0; k < dirs.length; k++) {
           dir = dirs[k];
           u = shape.units[dir];
           nx = x + u[0]; ny = y + u[1];
           if (!inside(nx, ny)) { continue; }
+          nKey = keyOf(nx, ny);
+          np = get(nx, ny);
+          nOwn = np ? (has(aux, nKey) ? aux[nKey].owner : (isMulti(np) ? nKey : -1)) : -2;
+          if (myOwn >= 0 && myOwn === nOwn) { continue; }
           if (exitFor(nx, ny, opp(dir)) >= 0) { continue; }
           out.push({
             x: x, y: y, dir: dir,
@@ -994,11 +1033,37 @@
       return dropped;
     }
 
+    function dumpUnder() {
+      var keys = [], out = [], k, key, e;
+      for (k in under) { if (has(under, k)) { keys.push(+k); } }
+      keys.sort(byNumber);
+      for (k = 0; k < keys.length; k++) {
+        key = keys[k]; e = under[key];
+        if (!has(shape.pieces, e.t)) { continue; }
+        out.push(keyX(key), keyY(key), shape.pieces[e.t].no, e.r, e.fx ? 1 : 0);
+      }
+      return out;
+    }
+
+    function loadUnder(list) {
+      var dropped, k, x, y, type, r, fxFlag;
+      if (!isArray(list)) { return 0; }
+      dropped = list.length % 5;
+      for (k = 0; k + 4 < list.length; k += 5) {
+        x = list[k]; y = list[k + 1]; type = byNo[list[k + 2]]; r = list[k + 3]; fxFlag = list[k + 4];
+        if (!inside(x, y) || (type !== 'straight' && type !== 'mu') || !isInt(r) || r < 0 || r >= n || !isMulti(get(x, y))) {
+          dropped++; continue;
+        }
+        setUnder(x, y, { t: type, r: r % 2, fx: fxFlag === 1 || fxFlag === true });
+      }
+      return dropped;
+    }
+
     function reset(nw, nh) {
       w = nw || w; h = nh || h;
       board.w = w; board.h = h;
       grid = TrainGrid.create(w, h);
-      stationKeys = {}; fixedKeys = {}; aux = {}; legacyY = {};
+      stationKeys = {}; fixedKeys = {}; aux = {}; under = {}; legacyY = {};
       comp = {}; compNext = 0; compDirty = true;
       markAllDirty();
     }
@@ -1021,6 +1086,10 @@
     board.setAux = setAux;
     board.clearAux = clearAux;
     board.auxCellsOf = auxCellsOf;
+    board.underAt = underAt;
+    board.setUnder = setUnder;
+    board.clearUnder = clearUnder;
+    board.structureAt = structureAt;
     board.isAlignedStraight = isAlignedStraight;
     board.canPlaceFootprint = canPlaceFootprint;
     board.pieceCost = pieceCost;
@@ -1073,8 +1142,10 @@
     board.loadPieces = loadPieces;
     board.loadStations = loadStations;
     board.loadAux = loadAux;
+    board.loadUnder = loadUnder;
     board.dumpPiecesAndFixed = dumpPiecesAndFixed;
     board.dumpAux = dumpAux;
+    board.dumpUnder = dumpUnder;
     board.isLegacyY = function (x, y) { return has(legacyY, keyOf(x, y)); };
     board.reset = reset;
     board.pieceLinks = function (piece) { return pieceLinks(shape, piece); };

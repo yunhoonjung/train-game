@@ -148,10 +148,11 @@
     var items = [];
     var pieces = root.TrainLogic.SHAPES.square.pieces, sws = [], src;
     game.eachPiece(function (x, y, piece, links) {
-      var it = { x: x, y: y, t: piece.t, r: piece.r, i: piece.i || 0, links: links, sw: !!pieces[piece.t].sw };
+      var def = pieces[piece.t];
+      var it = { x: x, y: y, t: piece.t, r: piece.r, i: piece.i || 0, links: links, sw: !!(def && def.sw) };
       items.push(it); if (it.sw) { sws.push(it); }
     });
-    src = makeSource(game.w, game.h, 'square', items); src.sws = sws;
+    src = makeSource(game.w, game.h, 'square', items); src.sws = sws; src.game = game;
     return src;
   }
   function sourceFromWork(work) {          // 미리보기: 쓰는 칸만 잘라 왼쪽 위로 옮긴다
@@ -474,18 +475,49 @@
     circle(c, cx, cy, 9 * k, '#fff8e8'); circle(c, cx, cy, 6 * k, '#e9e2cf');
     c.strokeStyle = '#4a4f57'; c.lineWidth = 2 * k; c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx, cy - 4 * k); c.moveTo(cx, cy); c.lineTo(cx + 3 * k, cy + 1 * k); c.stroke();
   }
+  var fpBoxOut = { minX: 0, minY: 0, maxX: 0, maxY: 0, cx: 0, cy: 0, cols: 1, rows: 1 };
+  function calcFootprintBox(game, x, y, t, r) {
+    var fp = (game && game.footprint) ? game.footprint(x, y, t, r) : null;
+    var minX = x, maxX = x, minY = y, maxY = y, k, vert;
+    if (fp && fp.length) {
+      minX = maxX = fp[0].x; minY = maxY = fp[0].y;
+      for (k = 1; k < fp.length; k++) {
+        if (fp[k].x < minX) { minX = fp[k].x; }
+        if (fp[k].x > maxX) { maxX = fp[k].x; }
+        if (fp[k].y < minY) { minY = fp[k].y; }
+        if (fp[k].y > maxY) { maxY = fp[k].y; }
+      }
+    } else {
+      vert = (Math.round(r || 0) % 2 + 2) % 2 === 1;
+      if (t === 'station' || t === 'tunnel') {
+        if (vert) { maxY = y + 1; } else { maxX = x + 1; }
+      } else if (t === 'grandStation') {
+        if (vert) { maxX = x + 1; maxY = y + 2; } else { maxX = x + 2; maxY = y + 1; }
+      }
+    }
+    fpBoxOut.minX = minX; fpBoxOut.minY = minY;
+    fpBoxOut.maxX = maxX; fpBoxOut.maxY = maxY;
+    fpBoxOut.cols = maxX - minX + 1;
+    fpBoxOut.rows = maxY - minY + 1;
+    fpBoxOut.cx = (minX + maxX + 1) * 0.5;
+    fpBoxOut.cy = (minY + maxY + 1) * 0.5;
+    return fpBoxOut;
+  }
+
   function paintStations(c, L, items) {
-    var i, it, C = L.C, ts = TS();
+    var i, it, C = L.C, ts = TS(), box, cx, cy;
     for (i = 0; i < items.length; i++) {
       it = items[i]; if (it.t !== 'station' && it.t !== 'grandStation') { continue; }
       if (it.sub || it.aux || it.primary === false || it.occupiedBy) { continue; }
+      box = calcFootprintBox(null, it.x, it.y, it.t, it.r);
+      cx = L.ox + box.cx * C; cy = L.oy + box.cy * C;
       if (ts && ts.drawObject) {
         objOpt.colorIndex = it.i || 0; objOpt.sway = 0; objOpt.phase = 0; objOpt.rot = it.r || 0;
         objOpt.themeIdx = it.i != null ? (it.i % 4) : null;
-        ts.drawObject(c, it.t, L.ox + it.x * C, L.oy + it.y * C, C, objOpt);
+        ts.drawObject(c, it.t, cx - C * 0.5, cy - C * 0.5, C, objOpt);
         continue;
       }
-      c.save(); c.translate(L.ox + (it.x + 0.5) * C, L.oy + (it.y + 0.5) * C);
+      c.save(); c.translate(cx, cy);
       if (isVertical(it)) { c.transform(0, 1, 1, 0, 0, 0); }
       paintStationLocal(c, C); c.restore();
     }
@@ -686,11 +718,30 @@
   }
 
   /* ---------- 정적 층 한 번 그리기 ---------- */
-  function drawStaticTrackCell(c, it, L, ts) {
-    var C = L.C, px = L.ox + it.x * C, py = L.oy + it.y * C;
-    if (it.t === 'grandStation') { return; }
-    if ((it.t === 'station') && (it.sub || it.aux || it.primary === false || it.occupiedBy)) { return; }
-    var trType = it.t === 'mu' ? 'straight' : (it.t === 'station' ? 'straight' : it.t);
+  function isDecorPieceType(t) { return t === 'house' || t === 'tree' || t === 'pond'; }
+
+  function drawFootprintStraightRails(c, src, L, ts, it, box) {
+    var C = L.C, fx, fy, other;
+    trackOpt.noteIndex = 0; trackOpt.pulse = 0; trackOpt.switchState = 0; trackOpt.alpha = 1;
+    for (fy = box.minY; fy <= box.maxY; fy++) {
+      for (fx = box.minX; fx <= box.maxX; fx++) {
+        other = src ? src.at(fx, fy) : null;
+        if (other && !(fx === it.x && fy === it.y) && other.t !== 'station' && other.t !== 'grandStation') { continue; }
+        ts.drawTrack(c, 'straight', it.r || 0, L.ox + fx * C, L.oy + fy * C, C, trackOpt);
+      }
+    }
+  }
+
+  function drawStaticTrackCell(c, it, L, ts, src) {
+    var C = L.C, px = L.ox + it.x * C, py = L.oy + it.y * C, box;
+    if (isDecorPieceType(it.t)) { return; }
+    if (it.t === 'station' || it.t === 'grandStation') {
+      if (it.sub || it.aux || it.primary === false || it.occupiedBy) { return; }
+      box = calcFootprintBox(src ? src.game : null, it.x, it.y, it.t, it.r);
+      drawFootprintStraightRails(c, src, L, ts, it, box);
+      return;
+    }
+    var trType = it.t === 'mu' ? 'straight' : it.t;
     trackOpt.noteIndex = 0; trackOpt.pulse = 0; trackOpt.switchState = 0; trackOpt.alpha = 1;
     ts.drawTrack(c, trType, it.r || 0, px, py, C, trackOpt);
     if (it.t === 'tunnel' && ts.drawObject) {
@@ -714,11 +765,11 @@
     useSpriteTracks = !!(opt.staticOnly && ts && ts.drawTrack);
     for (i = 0; i < src.items.length; i++) {
       it = src.items[i];
-      if (it.x >= rg.x0 - 1 && it.x <= rg.x1 + 1 && it.y >= rg.y0 - 1 && it.y <= rg.y1 + 1) {
+      if (it.x >= rg.x0 - 2 && it.x <= rg.x1 + 2 && it.y >= rg.y0 - 2 && it.y <= rg.y1 + 2) {
         if (useSpriteTracks) {
-          if (!it.sw) { drawStaticTrackCell(c, it, L, ts); }
+          if (!it.sw) { drawStaticTrackCell(c, it, L, ts, src); }
         } else {
-          items.push(it); if (!it.sw) { rails.push(it); }
+          if (!isDecorPieceType(it.t)) { items.push(it); if (!it.sw) { rails.push(it); } }
         }
       }
     }
@@ -848,36 +899,119 @@
       if (xf) { c.restore(); }
     }
   }
+  var grandTopList = [], grandTopCount = 0;
+
+  function drawStructRailsDynamic(c, game, src, view, z, it, box) {
+    var ts = TS(), fx, fy, other, s;
+    if (!ts || !ts.drawTrack) { return; }
+    trackOpt.noteIndex = 0; trackOpt.pulse = 0; trackOpt.switchState = 0; trackOpt.alpha = 1;
+    for (fy = box.minY; fy <= box.maxY; fy++) {
+      for (fx = box.minX; fx <= box.maxX; fx++) {
+        other = src.at(fx, fy);
+        if (other && other.t !== 'station' && other.t !== 'grandStation' && other.t !== 'straight') { continue; }
+        s = view.toScreen(fx + 0.5, fy + 0.5);
+        ts.drawTrack(c, 'straight', it.r || 0, s.x - z * 0.5, s.y - z * 0.5, z, trackOpt);
+      }
+    }
+  }
+
+  function drawPlacedDecorItem(c, it, px, py, z, tMs, ts, xf) {
+    var s = z / SPRITE_Z, ci = it.i || ((Math.abs(it.x) + Math.abs(it.y)) % 3), sway;
+    if (xf) { c.save(); applyXform(c, xf, px, py, z); }
+    if (it.t === 'tree') {
+      sway = (tMs ? Math.sin(tMs * 0.0018 + it.x * 1.3 + it.y * 0.7) * 0.45 : 0) + (xf && xf.rot ? xf.rot * Math.PI / 180 * 4 : 0);
+      if (ts && ts.drawObject) {
+        objOpt.colorIndex = ci; objOpt.sway = sway; objOpt.phase = 0; objOpt.rot = 0; objOpt.themeIdx = null;
+        ts.drawObject(c, 'tree', px - z * 0.5, py - z * 0.5, z, objOpt);
+      } else { blit(c, treeSprite(Math.abs(it.x + it.y) % 4, ci % 3), px, py, s); }
+    } else if (it.t === 'house') {
+      if (ts && ts.drawObject) {
+        objOpt.colorIndex = ci; objOpt.sway = 0; objOpt.phase = 0; objOpt.rot = 0; objOpt.themeIdx = null;
+        ts.drawObject(c, 'house', px - z * 0.5, py - z * 0.5, z, objOpt);
+      } else { blit(c, houseSprite(ci % 3), px, py, s); }
+    } else if (it.t === 'pond') {
+      if (ts && ts.drawObject) {
+        objOpt.colorIndex = 0; objOpt.sway = 0; objOpt.phase = tMs ? (tMs * 0.002 + (it.x + it.y)) : 0; objOpt.rot = 0; objOpt.themeIdx = null;
+        ts.drawObject(c, 'pond', px - z * 0.5, py - z * 0.5, z, objOpt);
+      } else { blit(c, pondSprite(), px, py, s); }
+    }
+    if (xf) { c.restore(); }
+  }
+
   function drawDynamicObjects(c, game, src, view, z, tMs) {
-    var vis = view.visible(), x, y, x0, x1, y0, y1, it, s, px, py, xf, ts = TS(), th;
-    x0 = Math.max(0, Math.floor(vis.x0) - 2); x1 = Math.min(src.cols - 1, Math.ceil(vis.x1) + 2);
-    y0 = Math.max(0, Math.floor(vis.y0) - 2); y1 = Math.min(src.rows - 1, Math.ceil(vis.y1) + 2);
+    var vis = view.visible(), x, y, x0, x1, y0, y1, dx0, dx1, dy0, dy1, it, s, px, py, xf, ts = TS(), th, box;
+    grandTopCount = 0;
+    dx0 = Math.max(0, Math.floor(vis.x0) - 2); dx1 = Math.min(src.cols - 1, Math.ceil(vis.x1) + 2);
+    dy0 = Math.max(0, Math.floor(vis.y0) - 2); dy1 = Math.min(src.rows - 1, Math.ceil(vis.y1) + 2);
+    x0 = Math.max(0, dx0 - 1); x1 = Math.min(src.cols - 1, dx1 + 1);
+    y0 = Math.max(0, dy0 - 1); y1 = Math.min(src.rows - 1, dy1 + 1);
     for (y = y0; y <= y1; y++) {
       for (x = x0; x <= x1; x++) {
         it = src.at(x, y);
         if (it) {
+          if (isDecorPieceType(it.t)) {
+            s = view.toScreen(x + 0.5, y + 0.5);
+            xf = xfRef ? (findXform('d' + x + ',' + y) || findXform(it.t + x + ',' + y)) : null;
+            drawPlacedDecorItem(c, it, s.x, s.y, z, tMs, ts, xf);
+            continue;
+          }
           if (it.t !== 'station' && it.t !== 'grandStation') { continue; }
           if (it.sub || it.aux || it.primary === false || it.occupiedBy) { continue; }
-          s = view.toScreen(x + 0.5, y + 0.5); px = s.x; py = s.y;
+          box = calcFootprintBox(game, x, y, it.t, it.r);
+          s = view.toScreen(box.cx, box.cy); px = s.x; py = s.y;
           xf = xfRef ? findXform('st' + x + ',' + y) : null;
-          if (xf) { c.save(); applyXform(c, xf, px, py, z); }
-          if (ts && ts.drawObject) {
-            th = (game && game.stationTheme) ? game.stationTheme(x, y) : (it.i != null ? (it.i % 4) : -1);
-            objOpt.colorIndex = it.i || 0; objOpt.sway = 0; objOpt.phase = 0; objOpt.rot = it.r || 0;
-            objOpt.themeIdx = th >= 0 ? th : null;
-            ts.drawObject(c, it.t, px - z * 0.5, py - z * 0.5, z, objOpt);
+          th = (game && game.stationTheme) ? game.stationTheme(x, y) : (it.i != null ? (it.i % 4) : -1);
+          if (it.t === 'grandStation') {
+            if (xf) { c.save(); applyXform(c, xf, px, py, z); }
+            if (ts && ts.drawObject) {
+              objOpt.colorIndex = it.i || 0; objOpt.sway = 0; objOpt.phase = 0; objOpt.rot = it.r || 0;
+              objOpt.themeIdx = th >= 0 ? th : null;
+              ts.drawObject(c, 'grandStationBase', px - z * 0.5, py - z * 0.5, z, objOpt);
+            } else {
+              c.save(); c.translate(px, py);
+              if (isVertical(it)) { c.transform(0, 1, 1, 0, 0, 0); }
+              paintStationLocal(c, z); c.restore();
+            }
+            if (xf) { c.restore(); }
+            drawStructRailsDynamic(c, game, src, view, z, it, box);
+            grandTopList[grandTopCount++] = it;
           } else {
-            c.save(); c.translate(px, py);
-            if (isVertical(it)) { c.transform(0, 1, 1, 0, 0, 0); }
-            paintStationLocal(c, z); c.restore();
+            if (xf) { c.save(); applyXform(c, xf, px, py, z); }
+            if (ts && ts.drawObject) {
+              objOpt.colorIndex = it.i || 0; objOpt.sway = 0; objOpt.phase = 0; objOpt.rot = it.r || 0;
+              objOpt.themeIdx = th >= 0 ? th : null;
+              ts.drawObject(c, 'station', px - z * 0.5, py - z * 0.5, z, objOpt);
+            } else {
+              c.save(); c.translate(px, py);
+              if (isVertical(it)) { c.transform(0, 1, 1, 0, 0, 0); }
+              paintStationLocal(c, z); c.restore();
+            }
+            if (xf) { c.restore(); }
+            drawStructRailsDynamic(c, game, src, view, z, it, box);
           }
-          if (xf) { c.restore(); }
-        } else {
+        } else if (x >= dx0 && x <= dx1 && y >= dy0 && y <= dy1) {
           s = view.toScreen(x + 0.5, y + 0.5); px = s.x; py = s.y;
           objOpt.themeIdx = null;
           drawDynamicDecorCell(c, src, x, y, px, py, z, tMs, ts, xfRef ? findXform('d' + x + ',' + y) : null);
         }
       }
+    }
+  }
+
+  function drawGrandStationTops(c, game, view, z) {
+    var i, it, box, s, xf, ts = TS(), th;
+    if (!grandTopCount || !ts || !ts.drawObject) { return; }
+    for (i = 0; i < grandTopCount; i++) {
+      it = grandTopList[i];
+      box = calcFootprintBox(game, it.x, it.y, it.t, it.r);
+      s = view.toScreen(box.cx, box.cy);
+      xf = xfRef ? findXform('st' + it.x + ',' + it.y) : null;
+      th = (game && game.stationTheme) ? game.stationTheme(it.x, it.y) : (it.i != null ? (it.i % 4) : -1);
+      if (xf) { c.save(); applyXform(c, xf, s.x, s.y, z); }
+      objOpt.colorIndex = it.i || 0; objOpt.sway = 0; objOpt.phase = 0; objOpt.rot = it.r || 0;
+      objOpt.themeIdx = th >= 0 ? th : null;
+      ts.drawObject(c, 'grandStationTop', s.x - z * 0.5, s.y - z * 0.5, z, objOpt);
+      if (xf) { c.restore(); }
     }
   }
   function drawTrackPops(c, src, view, z) {
@@ -1612,20 +1746,20 @@
     circle(c, x, y - rad, rad, role === 'luggage' ? '#81d4fa' : (role === 'bear' ? '#c68b59' : '#fffdf5'));
   }
   function drawWaiting(c, list, sx, sy, z, tMs, isGrand, isVert, running) {
-    var i, r, n = 0, m = 0, x, y, yOff = (isGrand ? 0.42 : WAIT_Y) * z, lift, phase, ts = TS(), bSide;
+    var i, r, n = 0, m = 0, x, y, yOff = (isGrand ? 0.96 : WAIT_Y) * z, lift, phase, ts = TS(), bSide;
     for (i = 0; i < list.length; i++) {
       r = list[i];
       if (isVert) {
-        x = sx + (isGrand ? 0.64 : 0.56) * z;
-        y = sy + (-0.36 + i * 0.36) * z;
+        x = sx + (isGrand ? 0.98 : 0.50) * z;
+        y = sy + (-0.42 + i * 0.38) * z;
         lift = (r.kind !== 'c' && r.cheer) ? Math.abs(Math.sin(tMs / 160)) * 0.08 * z : 0;
         bSide = 'right';
       } else {
         if (r.kind === 'c') {
-          x = sx + ((isGrand ? 0.42 : BOX_DX) + m++ * 0.28) * z;
+          x = sx + ((isGrand ? 0.44 : BOX_DX) + m++ * 0.28) * z;
           lift = 0;
         } else {
-          x = sx + ((isGrand ? -0.58 : -BOX_DX) + n++ * (isGrand ? 0.30 : WAIT_DX)) * z;
+          x = sx + ((isGrand ? -0.68 : -BOX_DX) + n++ * (isGrand ? 0.32 : WAIT_DX)) * z;
           lift = r.cheer ? Math.abs(Math.sin(tMs / 160)) * 0.08 * z : 0;
         }
         y = sy + yOff;
@@ -1635,13 +1769,13 @@
       drawSpriteRider(c, ts, r, x, y, z, 1, r.destThemeIdx, phase, lift, bSide);
     }
   }
-  function drawLeaving(c, list, sx, sy, z, isVert) {
+  function drawLeaving(c, list, sx, sy, z, isVert, isGrand) {
     var i, o, a, lift, rx, ry, ts = TS();
     for (i = 0; i < list.length; i++) {
       o = list[i]; a = o.age > LEAVE_FADE_FROM ? (LEAVE_TOTAL - o.age) / (LEAVE_TOTAL - LEAVE_FADE_FROM) : 1;
       lift = Math.abs(Math.sin(o.age * 7)) * 0.1 * z * (1 - o.age / LEAVE_TOTAL);
-      rx = isVert ? (sx + 0.56 * z) : (sx + (i - (list.length - 1) / 2) * 0.24 * z);
-      ry = isVert ? (sy + (i - (list.length - 1) / 2) * 0.30 * z) : (sy + WAIT_Y * z);
+      rx = isVert ? (sx + (isGrand ? 0.98 : 0.50) * z) : (sx + (i - (list.length - 1) / 2) * 0.24 * z);
+      ry = isVert ? (sy + (i - (list.length - 1) / 2) * 0.30 * z) : (sy + (isGrand ? 0.96 : WAIT_Y) * z);
       c.globalAlpha = Math.max(0, Math.min(1, a));
       drawSpriteRider(c, ts, o, rx, ry, z, 1, null, 0, lift, null);
       drawHeart(c, rx, ry - 0.50 * z - o.age * 0.12 * z, z * 0.07);
@@ -1673,18 +1807,20 @@
     }
   }
   function drawRiders(c, scene, view, z, tMs) {
-    var rd = scene.riders, sts, i, st, s, list, isGrand, isVert, p, running;
+    var rd = scene.riders, sts, i, st, s, list, isGrand, isVert, p, running, box;
     if (!rd || z < RIDER_MIN_Z) { return; }
     sts = stationList(scene.game);
     running = !!(scene.game && scene.game.running);
     for (i = 0; i < sts.length; i++) {
-      st = sts[i]; s = view.toScreen(st.x + 0.5, st.y + 0.5);
-      if (s.x < -z * 2 || s.y < -z * 2 || s.x > viewW + z * 2 || s.y > viewH + z * 2) { continue; }
+      st = sts[i];
       isGrand = !!(st.grand || st.t === 'grandStation');
       p = (scene.game && scene.game.get) ? scene.game.get(st.x, st.y) : null;
       isVert = !!p && ((p.r || 0) % 2 === 1);
+      box = calcFootprintBox(scene.game, st.x, st.y, p ? p.t : (isGrand ? 'grandStation' : 'station'), p ? p.r : 0);
+      s = view.toScreen(box.cx, box.cy);
+      if (s.x < -z * 3 || s.y < -z * 3 || s.x > viewW + z * 3 || s.y > viewH + z * 3) { continue; }
       list = rd.waiting(st.x, st.y); if (list.length) { drawWaiting(c, list, s.x, s.y, z, tMs, isGrand, isVert, running); }
-      list = rd.leaving(st.x, st.y); if (list.length) { drawLeaving(c, list, s.x, s.y, z, isVert); }
+      list = rd.leaving(st.x, st.y); if (list.length) { drawLeaving(c, list, s.x, s.y, z, isVert, isGrand); }
     }
     list = rd.floating(); if (list.length) { drawFloating(c, list, view, z); }
     drawOnboard(c, rd, scene.trains || [], view, z);
@@ -1827,6 +1963,31 @@
     }
   }
 
+  function drawSelectedStruct(c, game, st, view, z, tMs) {
+    var box, p0, p1, pad, pulse, x0, y0, w, h, radC;
+    if (!st) { return; }
+    box = calcFootprintBox(game, st.x, st.y, st.t, st.r);
+    p0 = view.toScreen(box.minX, box.minY);
+    x0 = p0.x; y0 = p0.y;
+    p1 = view.toScreen(box.maxX + 1, box.maxY + 1);
+    pulse = 0.5 + 0.5 * Math.sin(tMs * 0.007);
+    pad = Math.max(4, z * (0.06 + 0.03 * pulse));
+    w = p1.x - x0; h = p1.y - y0;
+    radC = Math.max(10, z * 0.22);
+    c.save();
+    rr(c, x0 - pad, y0 - pad, w + pad * 2, h + pad * 2, radC);
+    c.fillStyle = 'rgba(255, 245, 190, ' + (0.14 + 0.10 * pulse).toFixed(3) + ')';
+    c.fill();
+    c.strokeStyle = 'rgba(255, 193, 7, ' + (0.42 + 0.22 * pulse).toFixed(3) + ')';
+    c.lineWidth = Math.max(6, z * 0.11);
+    c.stroke();
+    rr(c, x0 - pad, y0 - pad, w + pad * 2, h + pad * 2, radC);
+    c.strokeStyle = '#FFB300';
+    c.lineWidth = Math.max(2.5, z * 0.045);
+    c.stroke();
+    c.restore();
+  }
+
   function frame(scene, view, tMs) {
     var cam = view.camera(), temp, ci, ratio, p, src, anim, smokeAlive;
     if (!ctx) { return false; }
@@ -1844,17 +2005,19 @@
     // L2: 기차, 증기 연기 풀, 손님/화물
     smokeAlive = drawTrains(ctx, scene, src, view, cam[2], tMs);
     drawRiders(ctx, scene, view, cam[2], tMs);
-    // L3: 터널 상단 아치 + 출구 전조등 빔 예고
+    // L3: 터널 상단 아치 + 출구 전조등 빔 예고 + 복선 대형역 중앙 아치 지붕
     drawTunnels(ctx, src, view, cam[2]);
     drawTunnelBeams(ctx, view, cam[2]);
-    // L4: 자석 고리, 끌어잇기 프리뷰, 효과 파티클, 말풍선, 막힘/대기 표정
+    drawGrandStationTops(ctx, scene.game, view, cam[2]);
+    // L4: 선택 기물 하이라이트 링, 자석 고리, 끌어잇기 프리뷰, 효과 파티클, 말풍선, 막힘/대기 표정
+    if (scene.selectedStruct) { drawSelectedStruct(ctx, scene.game, scene.selectedStruct, view, cam[2], tMs); }
     if (scene.showOpenEnds) { drawOpenEnds(ctx, scene.game, view, cam[2], scene.endDrag); }
     if (scene.endDrag) { drawEndPreview(ctx, scene.endDrag, view, cam[2], tMs); }
     drawFx(ctx, scene.fx, view, cam[2]);
     drawBubbles(ctx, scene.bubbles, view, cam[2]);
     drawThoughts(ctx, scene, view, cam[2], tMs);
     xfRef = null;
-    return temp || anim || smokeAlive || !!scene.endDrag;
+    return temp || anim || smokeAlive || !!scene.endDrag || !!scene.selectedStruct;
   }
 
   /* ---------- 공개: 미리보기 ---------- */
