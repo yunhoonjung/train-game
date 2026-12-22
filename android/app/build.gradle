@@ -1,0 +1,46 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.yunhoonjung.trainpgame'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.yunhoonjung.trainpgame'
+        minSdk 21
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+
+    signingConfigs {
+        release {
+            // build-apk.ps1 가 keystore-info.txt 에서 읽어 환경변수로 넘긴다
+            def ks = System.getenv('TRAIN_KS_FILE')
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv('TRAIN_KS_PASS')
+                keyAlias System.getenv('TRAIN_KS_ALIAS')
+                keyPassword System.getenv('TRAIN_KS_PASS')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    // 게임 파일은 압축하지 않고 그대로 둔다 (오디오 등)
+    androidResources {
+        noCompress += ['mp3', 'ogg', 'wav']
+    }
+}
