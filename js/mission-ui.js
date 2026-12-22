@@ -11,7 +11,7 @@
   var CONFETTI_COUNT = 28;
   var CONFETTI_MS = 2500;
   var TAP_MAX_MS = 700;
-  var CONFETTI_COLORS = ['#ef5350', '#ffca28', '#66bb6a', '#42a5f5', '#ab47bc', '#ff7043'];
+  var CONFETTI_COLORS = ['#ff9eb5', '#ffd670', '#8ce99a', '#74c0fc', '#d0bfff', '#ffa94d'];
   var NS = 'http://www.w3.org/2000/svg';
 
   var AGES = [6, 8];
@@ -21,7 +21,35 @@
     107: ['tunnel', 'rider'], 108: ['rider', 'cargo'], 109: ['loop', 'cargo'], 110: ['fork', 'rider'], 111: ['fork', 'cargo'], 112: ['loop', 'fork']
   };
   var CHAPTER_COLORS = ['#52c47c', '#5ca9e6', '#f5a642', '#a572db', '#eb6b97', '#3fb8af'];
+  var STATION_THEME_COLORS = ['#e53935', '#1e88e5', '#fbc02d', '#43a047'];
   var listEl = null, goalsEl = null, clearEl = null, timer = 0, goalMark = [];
+
+  var PNG_MAP = {
+    train: './assets/train-engine.png',
+    p0: './assets/ico-rabbit.png',
+    p2: './assets/ico-bear.png',
+    c4: './assets/ico-luggage.png',
+    rider: './assets/ico-rabbit.png',
+    cargo: './assets/ico-luggage.png',
+    two: './assets/ico-luggage.png',
+    tunnel: './assets/obj-tunnel.png',
+    station: './assets/obj-station.png',
+    stops: './assets/obj-station.png',
+    pond: './assets/obj-pond.png',
+    mu: './assets/ico-music.png',
+    straight: './assets/ico-rail.png',
+    drag: './assets/ico-rail.png',
+    fork: './assets/ico-special.png',
+    cross: './assets/ico-special.png',
+    tree: './assets/obj-tree.png',
+    finger: './assets/ico-hand.png',
+    free: './assets/ico-rail.png',
+    home: './assets/ico-home.png',
+    ok: './assets/ico-next.png',
+    retry: './assets/ico-replay.png',
+    list: './assets/ico-grid.png',
+    school: './assets/ico-school.png'
+  };
 
   var STATION_ICON = {
     0: '<circle cx="24" cy="28" r="14" fill="#e53935"/><path d="M24 14 C24 8 28 6 31 6 C31 11 28 14 24 14Z" fill="#43a047"/>',
@@ -88,18 +116,41 @@
     return '<svg class="' + (cls || 'ms-ico') + '" viewBox="0 0 48 48" xmlns="' + NS + '">' + inner + '</svg>';
   }
   function imgOrSvg(src, fallbackInner, cls) {
-    return '<img src="' + src + '" alt="" onerror="this.style.display=\'none\';if(this.nextSibling)this.nextSibling.style.display=\'block\';">' +
-      '<svg class="' + (cls || 'ms-ico') + '" style="display:none" viewBox="0 0 48 48" xmlns="' + NS + '">' + fallbackInner + '</svg>';
+    var c = cls || 'ms-ico';
+    return '<img class="' + c + ' ms-png" src="' + src + '" alt="" onerror="this.style.display=\'none\';if(this.nextSibling)this.nextSibling.style.display=\'block\';">' +
+      '<svg class="' + c + '" style="display:none" viewBox="0 0 48 48" xmlns="' + NS + '">' + fallbackInner + '</svg>';
   }
-  function stationSvg(i) { return svg(STATION_ICON[i] || STATION_ICON[0]); }
-  function whoSvg(who) { return svg(RIDER_ICON[who.k + who.l] || RIDER_ICON.p0); }
-  function starSvg(on) { return svg(OTHER_ICON.star.replace('<path ', '<path fill="' + (on ? '#fdd835' : '#e2d9cb') + '" stroke="' + (on ? '#f59e0b' : '#c9beae') + '" '), 'ms-star'); }
+  function iconMarkup(key, fallbackInner, cls) {
+    var src = PNG_MAP[key];
+    return src ? imgOrSvg(src, fallbackInner, cls) : svg(fallbackInner, cls);
+  }
+  function stationSvg(i) {
+    var idx = ((i || 0) % 4 + 4) % 4;
+    var col = STATION_THEME_COLORS[idx] || '#e53935';
+    return '<span class="ms-st-wrap ' + (clsOrDefault()) + '">' +
+      imgOrSvg('./assets/obj-station.png', STATION_ICON[i] || STATION_ICON[0], 'ms-st-img') +
+      '<span class="ms-st-dot" style="background:' + col + '"></span></span>';
+  }
+  function clsOrDefault() { return 'ms-ico'; }
+  function whoSvg(who) {
+    var k = who.k === 'c' ? 'c4' : (who.l % 2 === 1 || who.l === 2 ? 'p2' : 'p0');
+    return iconMarkup(k, RIDER_ICON[who.k + who.l] || RIDER_ICON.p0, 'ms-ico');
+  }
+  function starSvg(on, delayMs) {
+    var d = delayMs ? ' style="-webkit-animation-delay:' + delayMs + 'ms;animation-delay:' + delayMs + 'ms"' : '';
+    var svgFallback = '<svg class="ms-star-svg" viewBox="0 0 48 48" xmlns="' + NS + '">' +
+      OTHER_ICON.star.replace('<path ', '<path fill="' + (on ? '#fdd835' : '#e2d9cb') + '" stroke="' + (on ? '#f59e0b' : '#c9beae') + '" ') +
+      '</svg>';
+    return '<span class="ms-star ' + (on ? 'ms-star-on' : 'ms-star-off') + '"' + d + '>' +
+      '<img class="ms-star-img" src="./assets/ico-star.png" alt="" onerror="this.style.display=\'none\';if(this.nextSibling)this.nextSibling.style.opacity=\'1\';">' +
+      svgFallback + '</span>';
+  }
 
   function goalHtml(g) {
     var from, to;
     if (g.k === 'loop') { return svg(OTHER_ICON.loop); }
-    from = g.k === 'deliver' ? whoSvg(g.who) : svg(OTHER_ICON.train);
-    to = g.k === 'pass' ? svg(OTHER_ICON.tunnel) : stationSvg(g.i);
+    from = g.k === 'deliver' ? whoSvg(g.who) : iconMarkup('train', OTHER_ICON.train, 'ms-ico');
+    to = g.k === 'pass' ? iconMarkup('tunnel', OTHER_ICON.tunnel, 'ms-ico') : stationSvg(g.i);
     return from + svg(OTHER_ICON.arrow, 'ms-ico ms-arrow') + to;
   }
 
@@ -176,7 +227,7 @@
     names = names.slice(0, 2);
     if (!names.length) { return ''; }
     return '<div class="ms-feat">' + names.map(function (n) {
-      return svg((FEATURE_SVG[n] || FEATURE_SVG.straight)(), 'ms-fico');
+      return iconMarkup(n, (FEATURE_SVG[n] || FEATURE_SVG.straight)(), 'ms-fico');
     }).join('') + '</div>';
   }
 
@@ -231,8 +282,8 @@
   function makeTabs(top, opt, grid) {
     var tabs = make('ms-tabs', '', top), els = {};
     AGES.forEach(function (age) {
-      var ico = age === 8 ? OTHER_ICON.tree : OTHER_ICON.sprout;
-      els[age] = make('ms-btn ms-tab', svg(ico, 'ms-tab-ico') + '<span>' + age + '</span>', tabs);
+      var ico = age === 8 ? iconMarkup('tree', OTHER_ICON.tree, 'ms-tab-ico') : svg(OTHER_ICON.sprout, 'ms-tab-ico');
+      els[age] = make('ms-btn ms-tab', ico + '<span>' + age + '</span>', tabs);
       onTap(els[age], function () {
         AGES.forEach(function (a) { els[a].className = 'ms-btn ms-tab' + (a === age ? ' ms-tab-on' : ''); });
         fillGrid(grid, opt, age);
@@ -295,34 +346,42 @@
   function hideGoals() { remove(goalsEl); goalsEl = null; goalMark = []; }
 
   function confetti(parent) {
-    var i, c;
+    var i, c, sz;
     for (i = 0; i < CONFETTI_COUNT; i++) {
       c = make('ms-conf', '', parent);
+      sz = 10 + (i % 3) * 3;
       c.style.left = (i * 100 / CONFETTI_COUNT + (i % 3)) + '%';
+      c.style.width = sz + 'px';
+      c.style.height = (i % 2 === 0 ? sz : Math.round(sz * 1.35)) + 'px';
       c.style.background = CONFETTI_COLORS[i % CONFETTI_COLORS.length];
       c.style.webkitAnimationDelay = c.style.animationDelay = ((i * 70) % 900) + 'ms';
     }
   }
   function showClear(opt) {
-    var starsHtml = '', i, row;
+    var starsHtml = '', i, row, card;
     clearTimeout(timer); remove(clearEl);
     clearEl = make('ms ms-clear', '', opt.parent || document.body);
     confetti(clearEl);
-    for (i = 1; i <= 3; i++) { starsHtml += starSvg(i <= opt.stars); }
-    make('ms-bigstars', starsHtml, clearEl);
-    row = make('ms-row ms-hidden', '', clearEl);
-    [['ms-btn ms-ok', OTHER_ICON.check, 'onNext'], ['ms-btn ms-again', OTHER_ICON.retry, 'onRetry'], ['ms-btn ms-tolist', OTHER_ICON.list, 'onList']]
-      .forEach(function (b) {
-        var el = make(b[0], svg(b[1]), row);
-        onTap(el, function () { remove(clearEl); clearEl = null; if (opt[b[2]]) { opt[b[2]](); } });
-      });
+    card = make('ms-clear-card', '', clearEl);
+    make('ms-clear-crest', iconMarkup('school', OTHER_ICON.train, 'ms-clear-crest-ico'), card);
+    for (i = 1; i <= 3; i++) { starsHtml += starSvg(i <= opt.stars, (i - 1) * 140); }
+    make('ms-bigstars', starsHtml, card);
+    row = make('ms-row ms-hidden', '', card);
+    [
+      ['ms-btn ms-ok', 'ok', OTHER_ICON.check, 'onNext'],
+      ['ms-btn ms-again', 'retry', OTHER_ICON.retry, 'onRetry'],
+      ['ms-btn ms-tolist', 'list', OTHER_ICON.list, 'onList']
+    ].forEach(function (b) {
+      var el = make(b[0], iconMarkup(b[1], b[2], 'ms-clear-btn-ico'), row);
+      onTap(el, function () { remove(clearEl); clearEl = null; if (opt[b[3]]) { opt[b[3]](); } });
+    });
     if (opt.onSave) { opt.onSave(opt.mission.id, opt.stars); }
     timer = setTimeout(function () { row.className = 'ms-row'; }, CONFETTI_MS);
   }
 
   return {
     open: open, close: close, isOpen: function () { return !!listEl; },
-    fingerSvg: function () { return svg(OTHER_ICON.finger, 'ms-finger'); },
+    fingerSvg: function () { return iconMarkup('finger', OTHER_ICON.finger, 'ms-finger'); },
     showGoals: showGoals, setGoals: setGoals, hideGoals: hideGoals, showClear: showClear
   };
 });

@@ -16,11 +16,12 @@ var TrainHud = (function () {
   var BUDGET_FLASH_MAX_REMAIN = 5;
   var FLASH_ADD = 0.08, FLASH_MAX = 1.30, FLASH_UP_MS = 150, FLASH_DOWN_MS = 250, FLASH_TOTAL_MS = 400;
   var BUDGET_SHORT_MS = 300, BUDGET_SHORT_GAP_MS = 600, BUDGET_FULL_MS = 250, HINT_MS = 3400;
-  var DEFAULT_PIECES = ['smart', 'straight', 'curve', 'cross', 'station', 'tunnel', 'mu'];
-  var DEFAULT_TRAINS = ['steam', 'diesel', 'fast'];
-  var RAIL_GROUP = { smart: 1, straight: 1, curve: 1 };
-  var SPECIAL_GROUP = { cross: 1, mu: 1, tunnel: 1 };
-  var DECO_GROUP = { station: 1 };
+  var DEFAULT_PIECES = ['smart', 'straight', 'curve', 'cross', 'station', 'grandStation', 'tunnel', 'mu'];
+  var DEFAULT_TRAINS = ['steam', 'express', 'diesel'];
+  var RAIL_GROUP = { smart: 1, straight: 1, curve: 1, cross: 1 };
+  var SPECIAL_GROUP = { mu: 1, tunnel: 1 };
+  var DECO_GROUP = { station: 1, grandStation: 1 };
+  var MAX_TRAINS = 4;
   var PROFILE_META = {
     'phone-portrait':   { bezelX: 10, bezelBottom: 16, edgeX: 8,  edgeY: 8 },
     'phone-landscape':  { bezelX: 12, bezelBottom: 6,  edgeX: 8,  edgeY: 8 },
@@ -34,18 +35,32 @@ var TrainHud = (function () {
   // ---- 3D 토이 PNG 매핑 (실패 시 아래 SVG 폴백 자동 노출) ----
   var PNG_ICONS = {
     home: './assets/ico-home.png',
+    gallery: './assets/ico-grid.png',
     school: './assets/ico-school.png',
     bgm: './assets/ico-music.png',
+    sound: './assets/ico-speaker.png',
+    horn: './assets/ico-speaker.png',
+    speedSlow: './assets/ico-turtle.png',
+    speedFast: './assets/ico-rabbit.png',
+    hand: './assets/ico-hand.png',
+    free: './assets/ico-rail.png',
     smart: './assets/ico-rail.png',
     rails: './assets/ico-rail.png',
     special: './assets/ico-special.png',
-    mu: './assets/ico-special.png',
-    station: './assets/ico-deco.png',
+    mu: './assets/ico-music.png',
+    station: './assets/obj-station.png',
+    grandStation: './assets/obj-station-grand.png',
     objs: './assets/ico-deco.png',
     tunnel: './assets/obj-tunnel.png',
     erase: './assets/ico-erase.png',
     undo: './assets/ico-undo.png',
-    redo: './assets/ico-undo.png'
+    redo: './assets/ico-undo.png',
+    steam: './assets/train-engine.png',
+    express: './assets/train-express.png',
+    diesel: './assets/train-diesel.png',
+    fast: './assets/train-express.png',
+    goTrain: './assets/train-engine.png',
+    goStation: './assets/obj-station.png'
   };
 
   function trk(d) {
@@ -87,6 +102,10 @@ var TrainHud = (function () {
     curve: tile(trk('M3 24A21 21 0 0 1 24 45')),
     cross: tile(trk(ST) + trk('M24 3V45')),
     station: tile(trk(ST) + '<rect x="12" y="6" width="24" height="11" rx="2" fill="#ffe0a3" stroke="#8d6e4a" stroke-width="1.5"/><path d="M9 7l15-5 15 5z" fill="#e5534b"/>'),
+    grandStation: tile(trk('M3 14H45') + trk('M3 34H45') + '<rect x="9" y="17" width="30" height="14" rx="3" fill="#fff2d6" stroke="#8d6e4a" stroke-width="1.5"/><rect x="15" y="19" width="18" height="10" rx="2" fill="#e5534b"/>'),
+    addTrain: '<circle cx="24" cy="24" r="17" fill="#5ce086" stroke="#28b463" stroke-width="2.5"/><path d="M24 15v18M15 24h18" stroke="#fff" stroke-width="5" stroke-linecap="round"/>',
+    removeTrain: '<circle cx="24" cy="24" r="17" fill="#ff9b85" stroke="#e5534b" stroke-width="2.5"/><path d="M15 24h18" stroke="#fff" stroke-width="5" stroke-linecap="round"/>',
+    express: '<path d="M2 33V23C2 15 9 11 21 11h14c6 0 10 10 11 22z" fill="#1e88e5" stroke="#0d47a1" stroke-width="2" stroke-linejoin="round"/><rect x="6" y="25" width="36" height="4" fill="#fff"/><circle cx="13" cy="36" r="4" fill="#37474f"/><circle cx="35" cy="36" r="4" fill="#37474f"/>',
     tunnel: tile(trk(ST) + '<path d="M8 33V20a16 14 0 0132 0v13z" fill="#8fa3ad" stroke="#455a64" stroke-width="2"/><path d="M16 33V22a8 8 0 0116 0v11z" fill="#263238"/>'),
     objs: '<rect x="3" y="22" width="24" height="20" rx="3" fill="#ffe5b4" stroke="#8d6e4a" stroke-width="2"/><path d="M1 24L15 7l14 17z" fill="#e5534b"/><rect x="11" y="30" width="7" height="12" fill="#8d6e4a"/><path d="M30 42V30a8 8 0 0116 0v12z" fill="#88c973" stroke="#4d8f44" stroke-width="2"/>',
     rails: trk('M2 36H24') + trk('M24 36A17 17 0 0 0 41 19'),
@@ -111,9 +130,9 @@ var TrainHud = (function () {
   var root = null, layer = null, onCommand = null;
   var topEl = null, topLEl = null, topREl = null, botEl = null, supplyEl = null;
   var buildDock = null, buildRow1 = null, buildRow2 = null, driveDock = null, driveRow1 = null, driveRow2 = null;
-  var workPop = null, camPop = null, railPop = null, specialPop = null, decoPop = null, trainSep = null;
+  var workPop = null, camPop = null, railPop = null, specialPop = null, decoPop = null, trainPop = null, trainSep = null, trainCntEl = null;
   var st = {
-    tool: config.drawMode ? 'draw' : 'piece', piece: 'smart', train: 'steam',
+    tool: config.drawMode ? 'draw' : 'piece', piece: 'smart', train: 'steam', trainCount: 1,
     running: false, canUndo: false, canRedo: false, canErase: true, railWarn: false,
     dir: 1, speed: 'slow', sound: 3, hand: false, following: false, warn: false,
     mission: false, missionId: 0, missionAge: 0, busy: false
@@ -384,12 +403,15 @@ var TrainHud = (function () {
     else if (!SPECIAL_GROUP[lastSpecialPiece] || !hasCard(specialCards, lastSpecialPiece)) { lastSpecialPiece = 'special'; }
     if (!DECO_GROUP[lastDecoPiece] || !hasCard(decoCards, lastDecoPiece)) { lastDecoPiece = decoCards.length ? decoCards[0].arg : 'station'; }
   }
+  function addTrainBadge(b) { b.badge = mk('span', 'hud-train-badge', b.el); b.badge.textContent = '1'; }
+
   function refreshTrains() {
-    var i, name, b;
+    var i, name, b, host = trainPop || workPop;
     clearList(trainCards);
+    if (!host) { return; }
     for (i = 0; i < trainNames.length; i++) {
       name = trainNames[i];
-      b = makeBtn('train', name, name, workPop);
+      b = makeBtn('train', name, name, host);
       (function (n) {
         bindPress(b, function () {
           st.train = n; openKey = ''; syncPops(); syncView(); emit('train', n);
@@ -397,6 +419,10 @@ var TrainHud = (function () {
       }(name));
       trainCards.push(b);
     }
+    if (trainSep && trainSep.parentNode === host) { host.appendChild(trainSep); }
+    if (btns.removeTrain && btns.removeTrain.el.parentNode === host) { host.appendChild(btns.removeTrain.el); }
+    if (trainCntEl && trainCntEl.parentNode === host) { host.appendChild(trainCntEl); }
+    if (btns.addTrain && btns.addTrain.el.parentNode === host) { host.appendChild(btns.addTrain.el); }
   }
 
   function syncGroupBtn(btn, cards, fallbackKey, groupMap) {
@@ -423,11 +449,28 @@ var TrainHud = (function () {
     setCls(btns.gallery, 'hud-gone', isMis);
     setCls(btns['new'], 'hud-gone', isMis);
     setCls(btns.clear, 'hud-gone', isMis);
-    setCls(trainSep, 'hud-gone', isMis || trainCards.length <= 1);
     for (i = 0; i < trainCards.length; i++) {
       c = trainCards[i];
-      setCls(c, 'hud-gone', isMis || trainCards.length <= 1);
+      setCls(c, 'hud-gone', isMis);
       setCls(c, 'hud-on', c.arg === st.train);
+    }
+    var cnt = Math.max(0, Math.min(MAX_TRAINS, st.trainCount || 1));
+    if (trainCntEl) { trainCntEl.textContent = cnt + '/' + MAX_TRAINS; }
+    setCls(btns.removeTrain, 'hud-dim', cnt <= 1);
+    setCls(btns.addTrain, 'hud-dim', cnt >= MAX_TRAINS);
+    setCls(btns.trainBtn, 'hud-gone', isMis);
+    setCls(btns.trainBtn, 'hud-on', openKey === 'train');
+    setIcon(btns.trainBtn, st.train || 'steam');
+    if (btns.trainBtn && btns.trainBtn.badge) {
+      btns.trainBtn.badge.textContent = String(cnt);
+      btns.trainBtn.badge.style.display = cnt > 1 ? '' : 'none';
+    }
+    setCls(btns.driveTrainBtn, 'hud-gone', isMis);
+    setCls(btns.driveTrainBtn, 'hud-on', openKey === 'train');
+    setIcon(btns.driveTrainBtn, st.train || 'steam');
+    if (btns.driveTrainBtn && btns.driveTrainBtn.badge) {
+      btns.driveTrainBtn.badge.textContent = String(cnt);
+      btns.driveTrainBtn.badge.style.display = cnt > 1 ? '' : 'none';
     }
     setCls(btns.modeChip, 'hud-mode-mission', isMis);
     var nextIco = isMis ? 'school' : 'free';
@@ -447,13 +490,20 @@ var TrainHud = (function () {
     setCls(btns.draw, 'hud-gone', !config.drawMode);
     setCls(btns.draw, 'hud-on', st.tool === 'draw' && !st.hand);
     if (config.drawMode) { anyRow1 = true; }
-    if (syncGroupBtn(btns.railBtn, railCards, lastRailPiece, RAIL_GROUP)) { anyRow1 = true; }
+    var hasRail = syncGroupBtn(btns.railBtn, railCards, lastRailPiece, RAIL_GROUP);
+    if (hasRail) { anyRow1 = true; }
     if (syncGroupBtn(btns.specialBtn, specialCards, lastSpecialPiece, SPECIAL_GROUP)) { anyRow1 = true; }
     if (syncGroupBtn(btns.decoBtn, decoCards, lastDecoPiece, DECO_GROUP)) { anyRow1 = true; }
+    if (!isMis) { anyRow1 = true; }
     setCls(btns.erase, 'hud-gone', !st.canErase);
     setCls(btns.erase, 'hud-on', st.tool === 'erase' && !st.hand);
     if (st.canErase) { anyRow1 = true; }
     setCls(buildRow1, 'hud-row-empty', !anyRow1);
+
+    syncGroupBtn(btns.driveRailBtn, railCards, lastRailPiece, RAIL_GROUP);
+    setCls(btns.driveErase, 'hud-gone', !st.canErase);
+    setCls(btns.driveErase, 'hud-on', st.tool === 'erase' && !st.hand);
+    setCls(btns.driveUndo, 'hud-dim', !st.canUndo);
 
     for (i = 0; i < railCards.length; i++) { setCls(railCards[i], 'hud-on', st.piece === railCards[i].arg && st.tool === 'piece'); }
     for (i = 0; i < specialCards.length; i++) { setCls(specialCards[i], 'hud-on', st.piece === specialCards[i].arg && st.tool === 'piece'); }
@@ -492,6 +542,7 @@ var TrainHud = (function () {
     if (name === 'budget') { budgetShort(kind); return; }
     var b = btns[name];
     if (name === 'go') { b = st.running ? btns.stop : btns.go; }
+    else if (name === 'undo' && st.running) { b = btns.driveUndo; }
     else if (name === 'viewAll' || name === 'goTrain' || name === 'goStation') { b = (openKey === 'cam' && btns[name]) ? btns[name] : btns.camBtn; }
     else if (name === 'clear' && openKey !== 'work') { b = btns.workBtn; }
     if (!b || !b.el) { return; }
@@ -574,8 +625,6 @@ var TrainHud = (function () {
     bindHold(btns.clear, HOLD_CLEAR_MS,
       function () { collapse(); emit('clear'); },
       function () { shake('clear'); }, true);
-    trainSep = mk('div', 'hud-pop-sep', workPop);
-    refreshTrains();
 
     supplyEl = mk('div', 'hud-supply hud-gone', topREl);
     cells.obj = makeCell('obj', 'objs');
@@ -615,7 +664,17 @@ var TrainHud = (function () {
     railPop = mk('div', 'hud-pop hud-pop-dock hud-pop-closed', botEl);
     specialPop = mk('div', 'hud-pop hud-pop-dock hud-pop-closed', botEl);
     decoPop = mk('div', 'hud-pop hud-pop-dock hud-pop-closed', botEl);
-    pops.rail = railPop; pops.special = specialPop; pops.deco = decoPop;
+    trainPop = mk('div', 'hud-pop hud-pop-dock hud-pop-closed', botEl);
+    pops.rail = railPop; pops.special = specialPop; pops.deco = decoPop; pops.train = trainPop;
+
+    trainSep = mk('div', 'hud-pop-sep', trainPop);
+    btns.removeTrain = makeBtn('removeTrain', 'removeTrain', '', trainPop);
+    bindPress(btns.removeTrain, function () { emit('removeTrain'); });
+    trainCntEl = mk('div', 'hud-train-cnt', trainPop);
+    trainCntEl.textContent = '1/' + MAX_TRAINS;
+    btns.addTrain = makeBtn('addTrain', 'addTrain', '', trainPop);
+    bindPress(btns.addTrain, function () { emit('addTrain'); });
+    refreshTrains();
 
     buildDock = mk('div', 'hud-dock hud-dock-build', botEl);
     buildRow1 = mk('div', 'hud-dock-row1', buildDock);
@@ -636,6 +695,9 @@ var TrainHud = (function () {
     btns.decoBtn = makeBtn('decoGroup', 'station', '', buildRow1);
     btns.decoBtn.popKey = 'deco'; addPopDot(btns.decoBtn);
     bindPress(btns.decoBtn, function () { openGroupPop('deco', decoCards); });
+    btns.trainBtn = makeBtn('trainGroup', 'steam', '', buildRow1);
+    btns.trainBtn.popKey = 'train'; addPopDot(btns.trainBtn); addTrainBadge(btns.trainBtn);
+    bindPress(btns.trainBtn, function () { togglePop('train'); });
     btns.erase = makeBtn('erase', 'erase', '', buildRow1);
     bindPress(btns.erase, function () { st.tool = 'erase'; st.hand = false; collapse(); syncView(); emit('erase'); });
 
@@ -650,17 +712,31 @@ var TrainHud = (function () {
     driveRow1 = mk('div', 'hud-dock-row1', driveDock);
     driveRow2 = mk('div', 'hud-dock-row2', driveDock);
 
-    btns.dir = makeBtn('dir', 'dir', '', driveRow1);
-    bindPress(btns.dir, function () { st.dir = -st.dir; collapse(); syncView(); emit('dir'); });
-    btns.stop = makeBtn('go', 'stop', '', driveRow1, 'hud-go hud-run');
-    bindPress(btns.stop, function () { collapse(); emit('go'); });
-    btns.speed = makeBtn('speed', 'speedSlow', '', driveRow1);
-    bindPress(btns.speed, function () { st.speed = st.speed === 'slow' ? 'fast' : 'slow'; syncView(); emit('speed'); });
+    btns.driveRailBtn = makeBtn('driveRail', 'smart', '', driveRow1);
+    btns.driveRailBtn.popKey = 'rail'; addPopDot(btns.driveRailBtn);
+    bindPress(btns.driveRailBtn, function () {
+      var railActive = st.tool === 'piece' && !st.hand && !!RAIL_GROUP[st.piece];
+      if (!railActive && hasCard(railCards, 'smart')) { pickPiece('smart'); return; }
+      openGroupPop('rail', railCards);
+    });
+    btns.driveErase = makeBtn('driveErase', 'erase', '', driveRow1);
+    bindPress(btns.driveErase, function () { st.tool = 'erase'; st.hand = false; collapse(); syncView(); emit('erase'); });
+    btns.driveUndo = makeBtn('driveUndo', 'undo', '', driveRow1);
+    bindPress(btns.driveUndo, function () { collapse(); emit('undo'); });
+    btns.driveTrainBtn = makeBtn('driveTrain', 'steam', '', driveRow1);
+    btns.driveTrainBtn.popKey = 'train'; addPopDot(btns.driveTrainBtn); addTrainBadge(btns.driveTrainBtn);
+    bindPress(btns.driveTrainBtn, function () { togglePop('train'); });
 
-    btns.horn = makeBtn('horn', 'horn', '', driveRow2, 'hud-flex1');
+    btns.dir = makeBtn('dir', 'dir', '', driveRow2);
+    bindPress(btns.dir, function () { st.dir = -st.dir; collapse(); syncView(); emit('dir'); });
+    btns.speed = makeBtn('speed', 'speedSlow', '', driveRow2);
+    bindPress(btns.speed, function () { st.speed = st.speed === 'slow' ? 'fast' : 'slow'; syncView(); emit('speed'); });
+    btns.horn = makeBtn('horn', 'horn', '', driveRow2);
     bindPress(btns.horn, function () { collapse(); emit('horn'); });
-    btns.follow = makeBtn('follow', 'follow', '', driveRow2, 'hud-flex1');
+    btns.follow = makeBtn('follow', 'follow', '', driveRow2);
     bindPress(btns.follow, function () { collapse(); emit('follow'); });
+    btns.stop = makeBtn('go', 'stop', '', driveRow2, 'hud-go hud-run');
+    bindPress(btns.stop, function () { collapse(); emit('go'); });
 
     refreshPieces();
 
@@ -670,7 +746,8 @@ var TrainHud = (function () {
         var t = e.target, inPop = false, p;
         for (p in pops) { if (pops[p].contains(t)) { inPop = true; break; } }
         if (!inPop && !btns.workBtn.el.contains(t) && !btns.modeChip.contains(t) && !btns.camBtn.el.contains(t) &&
-            !btns.railBtn.el.contains(t) && !btns.specialBtn.el.contains(t) && !btns.decoBtn.el.contains(t)) {
+            !btns.railBtn.el.contains(t) && !btns.specialBtn.el.contains(t) && !btns.decoBtn.el.contains(t) &&
+            !btns.trainBtn.el.contains(t) && !btns.driveRailBtn.el.contains(t) && !btns.driveTrainBtn.el.contains(t)) {
           collapse();
         }
       }

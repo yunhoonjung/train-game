@@ -12,6 +12,7 @@
  *   drawTrainCar(ctx, kind, len, wid, opt)
  *   drawObject(ctx, type, px, py, z, opt)
  *   drawThought(ctx, kind, sx, sy, z, phase)
+ *   drawRider(ctx, kind, sx, sy, z, opt)
  *   clearCache()
  */
 (function (root) {
@@ -62,19 +63,33 @@
     ['#3D8F6A', '#58B184', '#A6E8C0'],
     ['#5F9A3C', '#86C04E', '#D4EE8C']
   ];
+  // 역/목적지 테마 4종: 0 빨강별, 1 파랑달, 2 노랑꽃, 3 초록나무
+  var STATION_THEMES = [
+    { name: 'star',   bg: '#E53935', hi: '#FF8A80', rim: '#B71C1C', fg: '#FFFDF0' },
+    { name: 'moon',   bg: '#1E88E5', hi: '#81D4FA', rim: '#0D47A1', fg: '#FFFDF0' },
+    { name: 'flower', bg: '#FBC02D', hi: '#FFF59D', rim: '#F57F17', fg: '#FFFDF5' },
+    { name: 'tree',   bg: '#43A047', hi: '#A5D6A7', rim: '#1B5E20', fg: '#FFFDF5' }
+  ];
 
   // ---- 오프라인 이미지 에셋 로더 & onReady ----
   var ASSET_SOURCES = {
     grass: 'assets/grass-tile.jpg',
     station: 'assets/obj-station.png',
+    grandStation: 'assets/obj-station-grand.png',
     house: 'assets/obj-house.png',
     tree: 'assets/obj-tree.png',
     pond: 'assets/obj-pond.png',
     tunnel: 'assets/obj-tunnel.png',
     crate: 'assets/obj-crate.png',
     engine: 'assets/train-engine.png',
+    express: 'assets/train-express.png',
+    diesel: 'assets/train-diesel.png',
     coach: 'assets/train-coach.png',
-    cargo: 'assets/train-cargo.png'
+    cargo: 'assets/train-cargo.png',
+    rabbit: 'assets/ico-rabbit.png',
+    bear: 'assets/ico-bear.png',
+    luggage: 'assets/ico-luggage.png',
+    turtle: 'assets/ico-turtle.png'
   };
 
   var assetImages = {};
@@ -584,10 +599,18 @@
     return 'engine';
   }
 
-  function defaultColorForKind(kind, colorIndex) {
+  function resolveEngineAssetKey(kind, opt) {
+    var st = (opt && opt.style) ? opt.style : kind;
+    if (st === 'express' || st === 'fast') { return 'express'; }
+    if (st === 'diesel') { return 'diesel'; }
+    return 'engine';
+  }
+
+  function defaultColorForKind(kind, colorIndex, opt) {
     if (typeof colorIndex === 'number') { return Math.abs(Math.floor(colorIndex)); }
-    if (kind === 'diesel') { return 1; }
-    if (kind === 'fast') { return 2; }
+    var st = (opt && opt.style) ? opt.style : kind;
+    if (st === 'diesel') { return 2; }
+    if (st === 'express' || st === 'fast') { return 1; }
     if (kind === 'car2') { return 2; }
     return 0;
   }
@@ -732,11 +755,12 @@
     if (!ctx || len <= 0 || wid <= 0) { return; }
     opt = opt || {};
     var normKind = normalizeTrainKind(kind);
+    var assetKey = normKind === 'engine' ? resolveEngineAssetKey(kind, opt) : normKind;
     var bounce = typeof opt.bounce === 'number' ? opt.bounce : 0;
     var bSy = 1 + bounce * 0.05;
     var bSx = 1 / bSy;
 
-    var img = getLoadedAsset(normKind);
+    var img = getLoadedAsset(assetKey);
     if (img) {
       var aspect = img.naturalWidth / img.naturalHeight;
       var dw = len * (normKind === 'engine' ? 1.22 : 1.20);
@@ -761,7 +785,7 @@
     }
 
     // 미로드 시 폴백 렌더링
-    var ci = defaultColorForKind(kind, opt.colorIndex);
+    var ci = defaultColorForKind(kind, opt.colorIndex, opt);
     var wheelPhase = typeof opt.wheelPhase === 'number' ? opt.wheelPhase : 0;
     var bw = Math.max(24, Math.min(96, Math.round(len / 8) * 8));
     var bh = Math.max(16, Math.min(72, Math.round(wid / 4) * 4));
@@ -783,37 +807,125 @@
     ctx.restore();
   }
 
+  // ---- 역 테마 심볼 / 배지 (0 빨강별, 1 파랑달, 2 노랑꽃, 3 초록나무) ----
+  function getStationTheme(themeIdx) {
+    var idx = ((Math.floor(themeIdx || 0) % 4) + 4) % 4;
+    return STATION_THEMES[idx];
+  }
+
+  function drawThemeSymbol(c, themeIdx, cx, cy, r) {
+    var idx = ((Math.floor(themeIdx || 0) % 4) + 4) % 4;
+    var th = STATION_THEMES[idx];
+    var i, a, rad, px, py;
+    c.save();
+    if (idx === 0) {
+      // 빨강별 (크림/골드 별 심볼)
+      c.beginPath();
+      for (i = 0; i < 10; i++) {
+        a = -Math.PI * 0.5 + (i * Math.PI) / 5;
+        rad = (i % 2 === 0) ? r * 0.88 : r * 0.42;
+        px = cx + Math.cos(a) * rad;
+        py = cy + Math.sin(a) * rad;
+        if (i === 0) { c.moveTo(px, py); } else { c.lineTo(px, py); }
+      }
+      c.closePath();
+      c.fillStyle = th.fg;
+      c.fill();
+    } else if (idx === 1) {
+      // 파랑달 (선명한 초승달 심볼 — destination-out 없이 두 원호로 안전하게 그림)
+      var a0 = -Math.PI * 0.42, a1 = Math.PI * 0.56;
+      c.beginPath();
+      c.arc(cx - r * 0.04, cy, r * 0.78, a0, a1, true);
+      c.quadraticCurveTo(cx - r * 0.24, cy + r * 0.14, cx + Math.cos(a0) * r * 0.78 - r * 0.04, cy + Math.sin(a0) * r * 0.78);
+      c.closePath();
+      c.fillStyle = th.fg;
+      c.fill();
+    } else if (idx === 2) {
+      // 노랑꽃 (5잎 꽃 + 주황 꽃술)
+      c.fillStyle = th.fg;
+      for (i = 0; i < 5; i++) {
+        a = -Math.PI * 0.5 + (i * TAU) / 5;
+        c.beginPath();
+        c.arc(cx + Math.cos(a) * r * 0.42, cy + Math.sin(a) * r * 0.42, r * 0.34, 0, TAU);
+        c.fill();
+      }
+      circle(c, cx, cy, r * 0.28, '#FF7043');
+    } else {
+      // 초록나무 (둥근 수관 + 작은 기둥)
+      c.fillStyle = '#FFE0B2';
+      c.fillRect(cx - r * 0.14, cy + r * 0.22, r * 0.28, r * 0.50);
+      circle(c, cx - r * 0.26, cy + r * 0.06, r * 0.36, th.fg);
+      circle(c, cx + r * 0.26, cy + r * 0.06, r * 0.36, th.fg);
+      circle(c, cx, cy - r * 0.22, r * 0.44, th.fg);
+    }
+    c.restore();
+  }
+
+  function drawThemeBadge(c, themeIdx, cx, cy, r, poleBottomY) {
+    var th = getStationTheme(themeIdx);
+    c.save();
+    if (typeof poleBottomY === 'number' && poleBottomY > cy) {
+      c.strokeStyle = '#6D4C41';
+      c.lineWidth = Math.max(2, r * 0.24);
+      c.lineCap = 'round';
+      c.beginPath();
+      c.moveTo(cx, cy);
+      c.lineTo(cx, poleBottomY);
+      c.stroke();
+    }
+    circle(c, cx + r * 0.10, cy + r * 0.14, r * 1.06, 'rgba(20, 42, 26, 0.28)');
+    circle(c, cx, cy, r * 1.06, '#FFFDF7');
+    circle(c, cx, cy, r * 0.88, rad(c, cx - r * 0.25, cy - r * 0.28, r * 0.95, [[0, th.hi], [0.45, th.bg], [1, th.rim]]));
+    drawThemeSymbol(c, themeIdx, cx, cy, r * 0.72);
+    c.restore();
+  }
+
   // ---- 4. 디오라마 오브젝트 (obj-*.png 우선, 미로드 시 프로시저럴 폴백) ----
   function renderStationCanvas(bz) {
-    var dpr = getDpr(), pad = Math.ceil(bz * 0.34), w = bz + pad * 2, h = bz + pad * 2;
+    var dpr = getDpr(), dw = bz * 2.15, dh = bz * 1.05, pad = Math.ceil(bz * 0.22);
+    var w = dw + pad * 2, h = dh + pad * 2;
     var cv = makeCanvas(w * dpr, h * dpr);
     if (!cv) { return null; }
     var c = cv.getContext('2d'), k = bz / 86;
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.translate(w * 0.5, h * 0.5);
 
-    var l = -bz * 0.5, t = -bz * 0.5;
-    var roofTop = t - bz * 0.22, roofH = bz * 0.44;
-    var platTop = roofTop + roofH - 4 * k, platH = bz * 0.18;
+    var l = -dw * 0.46, rw = dw * 0.92;
+    var roofTop = -dh * 0.36, roofH = dh * 0.46;
+    var platTop = roofTop + roofH - 4 * k, platH = dh * 0.24;
 
-    rr(c, l - 4 * k, roofTop + 5 * k, bz + 10 * k, roofH, 7 * k);
-    c.fillStyle = 'rgba(25, 58, 34, 0.3)'; c.fill();
-    rr(c, l - 5 * k, roofTop, bz + 10 * k, roofH, 7 * k);
-    c.fillStyle = '#ECE2CE'; c.fill();
-
-    rr(c, l - 5 * k, roofTop, bz + 10 * k, roofH * 0.52, 7 * k);
-    c.fillStyle = lin(c, 0, roofTop, 0, roofTop + roofH * 0.52, [[0, '#FF7D6B'], [1, '#E5483A']]); c.fill();
-    rr(c, l - 5 * k, roofTop + roofH * 0.48, bz + 10 * k, roofH * 0.52, 7 * k);
-    c.fillStyle = lin(c, 0, roofTop + roofH * 0.48, 0, roofTop + roofH, [[0, '#CF3A2F'], [1, '#A4261F']]); c.fill();
-
-    rr(c, l + 2 * k, platTop, bz - 4 * k, platH, 3.5 * k);
+    rr(c, l + 2 * k, roofTop + 6 * k, rw, roofH + platH, 8 * k);
+    c.fillStyle = 'rgba(25, 58, 34, 0.28)'; c.fill();
+    rr(c, l, platTop, rw, platH, 5 * k);
     c.fillStyle = lin(c, 0, platTop, 0, platTop + platH, [[0, '#F0DCB8'], [1, '#CCA976']]); c.fill();
-    c.fillStyle = '#F4C542';
-    c.fillRect(l + 5 * k, platTop + platH - 3.2 * k, bz - 10 * k, 2.4 * k);
+    rr(c, l + 4 * k, roofTop, rw - 8 * k, roofH, 7 * k);
+    c.fillStyle = lin(c, 0, roofTop, 0, roofTop + roofH, [[0, '#FF7D6B'], [0.5, '#E5483A'], [1, '#B72D24']]); c.fill();
+    circle(c, 0, roofTop - 2 * k, 9 * k, '#FFFDF7');
+    circle(c, 0, roofTop - 2 * k, 6.5 * k, '#EDE4CF');
+    return { cv: cv, w: w, h: h, bz: bz };
+  }
 
-    var clkY = roofTop + roofH * 0.49;
-    circle(c, 0, clkY, 8.8 * k, '#FFFDF7');
-    circle(c, 0, clkY, 6.4 * k, '#EDE4CF');
+  function renderGrandStationCanvas(bz) {
+    var dpr = getDpr(), dw = bz * 3.15, dh = bz * 1.35, pad = Math.ceil(bz * 0.22);
+    var w = dw + pad * 2, h = dh + pad * 2;
+    var cv = makeCanvas(w * dpr, h * dpr);
+    if (!cv) { return null; }
+    var c = cv.getContext('2d'), k = bz / 86;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.translate(w * 0.5, h * 0.5);
+
+    var l = -dw * 0.47, rw = dw * 0.94;
+    var platTop = -dh * 0.24, platH = dh * 0.62;
+    var roofTop = -dh * 0.34, roofH = dh * 0.48;
+
+    rr(c, l + 3 * k, platTop + 6 * k, rw, platH, 10 * k);
+    c.fillStyle = 'rgba(25, 58, 34, 0.28)'; c.fill();
+    rr(c, l, platTop, rw, platH, 9 * k);
+    c.fillStyle = lin(c, 0, platTop, 0, platTop + platH, [[0, '#F5E4C3'], [1, '#D3AE78']]); c.fill();
+    rr(c, l + rw * 0.16, roofTop, rw * 0.62, roofH, 12 * k);
+    c.fillStyle = lin(c, 0, roofTop, 0, roofTop + roofH, [[0, '#FFFDF8'], [0.55, '#E3ECEE'], [1, '#C5D3D8']]); c.fill();
+    circle(c, -rw * 0.03, roofTop - 2 * k, 11 * k, '#FFD54F');
+    circle(c, -rw * 0.03, roofTop - 2 * k, 7 * k, '#FFFDF7');
     return { cv: cv, w: w, h: h, bz: bz };
   }
 
@@ -881,53 +993,93 @@
     var dpr = getDpr(), pad = Math.ceil(bz * 0.16), w = bz + pad * 2, h = bz + pad * 2;
     var cv = makeCanvas(w * dpr, h * dpr);
     if (!cv) { return null; }
-    var c = cv.getContext('2d');
+    var c = cv.getContext('2d'), hw = bz * 0.48, hh = bz * 0.36;
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.translate(w * 0.5, h * 0.5);
     if (rot % 2 === 1) { c.rotate(Math.PI * 0.5); }
 
-    if (getLoadedAsset('tunnel')) {
-      // obj-tunnel.png가 로드된 경우 언덕 밖으로 삐져나오지 않도록 레일 안쪽에만 은은한 터널 바닥 음영 배치
-      ell(c, 0, 0, bz * 0.36, bz * 0.22, 'rgba(28, 36, 30, 0.36)');
-      return { cv: cv, w: w, h: h, bz: bz };
-    }
-
-    var hw = bz * 0.48, hh = bz * 0.42;
-    rr(c, -hw, -hh, hw * 2, hh * 2, bz * 0.14);
-    c.fillStyle = 'rgba(34, 52, 36, 0.22)'; c.fill();
-    rr(c, -hw * 0.96, -hh * 0.68, hw * 1.92, hh * 1.36, bz * 0.08);
-    c.fillStyle = '#565D64'; c.fill();
-    c.fillStyle = '#2E3339';
-    c.fillRect(-hw * 0.94, -hh * 0.44, hw * 1.88, hh * 0.88);
+    // 양방향 터널 바닥: 진입구/진출구 턱 그림자 + 어두운 내부 석재 바닥
+    rr(c, -hw, -hh, hw * 2, hh * 2, bz * 0.10);
+    c.fillStyle = 'rgba(22, 34, 24, 0.24)'; c.fill();
+    rr(c, -hw * 0.94, -hh * 0.80, hw * 1.88, hh * 1.60, bz * 0.08);
+    c.fillStyle = '#4B5259'; c.fill();
+    c.fillStyle = '#252B32';
+    c.fillRect(-hw * 0.94, -hh * 0.58, hw * 1.88, hh * 1.16);
+    c.fillStyle = 'rgba(12, 16, 20, 0.55)';
+    c.fillRect(-hw * 0.72, -hh * 0.52, hw * 1.44, hh * 1.04);
     return { cv: cv, w: w, h: h, bz: bz };
   }
 
   function renderTunnelTopCanvas(bz, rot) {
-    var dpr = getDpr(), pad = Math.ceil(bz * 0.18), w = bz + pad * 2, h = bz + pad * 2;
+    var dpr = getDpr(), pad = Math.ceil(bz * 0.22), w = bz + pad * 2, h = bz + pad * 2;
     var cv = makeCanvas(w * dpr, h * dpr);
     if (!cv) { return null; }
-    var c = cv.getContext('2d'), k = bz / 86, side, i;
+    var c = cv.getContext('2d'), k = bz / 86, side, i, j;
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.translate(w * 0.5, h * 0.5);
     if (rot % 2 === 1) { c.rotate(Math.PI * 0.5); }
     c.scale(k, k);
 
-    rr(c, -43 + 4, -39 + 6, 86, 78, 20);
-    c.fillStyle = 'rgba(25, 60, 35, 0.28)'; c.fill();
-    rr(c, -43, -39, 86, 78, 20);
-    c.fillStyle = rad(c, -20, -14, 72, [[0, '#C4EC96'], [0.55, '#8FCF72'], [1, '#5BA35A']]);
-    c.fill();
+    // 1. 언덕 바닥 접지 그림자
+    rr(c, -45 + 3, -41 + 5, 90, 82, 22);
+    c.fillStyle = 'rgba(22, 54, 30, 0.28)'; c.fill();
 
+    // 2. 양방향 입체 돌 아치 (진입구 + 진출구, side = -1 / +1)
     for (i = 0; i < 2; i++) {
       side = i ? -1 : 1;
       c.save();
       c.scale(side, 1);
-      rr(c, 19, -29, 19, 55, 6);
-      c.fillStyle = '#D7D1BE'; c.fill();
-      rr(c, 25, -21, 15, 42, 5);
-      c.fillStyle = lin(c, 25, 0, 40, 0, [[0, '#14181E'], [1, '#3E4550']]); c.fill();
+      // 날개 석재 옹벽 그림자 & 본체
+      rr(c, 22, -33, 21, 66, 7);
+      c.fillStyle = '#9D9582'; c.fill();
+      rr(c, 20, -33, 21, 64, 7);
+      c.fillStyle = lin(c, 20, -32, 41, 32, [[0, '#EFE9D8'], [0.55, '#D7CEB8'], [1, '#B3A992']]);
+      c.fill();
+      // 둥근 아치 윗부분 쐐기돌(부채꼴 석재 마디)
+      c.strokeStyle = 'rgba(110, 100, 82, 0.35)';
+      c.lineWidth = 1.6;
+      for (j = -18; j <= 18; j += 12) {
+        c.beginPath(); c.moveTo(23, j); c.lineTo(39, j); c.stroke();
+      }
+      // 상단 하이라이트 석재 테두리
+      c.fillStyle = 'rgba(255, 253, 246, 0.65)';
+      rr(c, 22, -31, 16, 3, 1.5); c.fill();
+      // 어두운 아치 터널 구멍
+      rr(c, 28, -22, 15, 44, 7);
+      c.fillStyle = lin(c, 28, 0, 43, 0, [[0, '#0E1217'], [0.6, '#1D242C'], [1, '#343D48']]);
+      c.fill();
+      // 아치 안쪽 돌 림
+      c.strokeStyle = '#EDE6D5';
+      c.lineWidth = 2.4;
+      c.beginPath();
+      c.moveTo(41, -23); c.lineTo(33, -23);
+      c.arcTo(27, -23, 27, 0, 7);
+      c.arcTo(27, 23, 33, 23, 7);
+      c.lineTo(41, 23);
+      c.stroke();
       c.restore();
     }
+
+    // 3. 중앙 푸른 잔디 언덕 지붕 (내부 차량 완전 차폐)
+    rr(c, -31, -40, 62, 80, 22);
+    c.fillStyle = '#4B8E44'; c.fill();
+    rr(c, -31, -41, 62, 77, 22);
+    c.fillStyle = rad(c, -12, -16, 62, [[0, '#CCF0A0'], [0.5, '#89CF6E'], [1, '#55A052']]);
+    c.fill();
+    // 언덕 능선 하이라이트
+    ell(c, -7, -13, 18, 22, 'rgba(235, 255, 198, 0.28)');
+
+    // 4. 언덕 위 작은 조약돌 & 잔디·꽃 디테일
+    ell(c, -14, 17, 6.5, 4.5, '#9DA6AC');
+    ell(c, -15, 16, 4.0, 2.5, '#D4DCE0');
+    ell(c, 15, -20, 5.5, 3.8, '#9DA6AC');
+    ell(c, 14, -21, 3.2, 2.0, '#D4DCE0');
+    drawClover(c, 12, 16, 4.2, 'rgba(72, 142, 66, 0.45)');
+    drawClover(c, -15, -18, 3.8, 'rgba(210, 248, 172, 0.55)');
+    drawWildflower(c, -5, -21, 3.2, '#FFFDF5');
+    drawWildflower(c, 8, -4, 3.4, '#FFE066');
+    drawWildflower(c, -10, 6, 3.0, '#FFA8C5');
+    drawWildflower(c, 11, 21, 2.8, '#FFFDF5');
     return { cv: cv, w: w, h: h, bz: bz };
   }
 
@@ -943,39 +1095,53 @@
     }
   }
 
+  function drawStationBadgeIfSet(ctx, type, cx, cy, dw, dh, z, opt) {
+    if (!opt || opt.themeIdx == null) { return; }
+    var isGrand = type === 'grandStation';
+    var bx = cx + dw * (isGrand ? 0.25 : 0.30);
+    var by = cy - dh * (isGrand ? 0.42 : 0.40);
+    var br = Math.max(isGrand ? 11 : 9, z * (isGrand ? 0.22 : 0.19));
+    drawThemeBadge(ctx, opt.themeIdx, bx, by, br, cy - dh * 0.08);
+  }
+
   function drawDioramaImage(ctx, img, type, cx, cy, z, opt) {
     var sway = typeof opt.sway === 'number' ? opt.sway : 0;
     var phase = typeof opt.phase === 'number' ? opt.phase : 0;
-    var scale, size, shRx, shRy, shY, shAlpha, dy;
+    var dw, dh, shRx, shRy, shY, shAlpha, dy;
 
     if (type === 'station') {
-      scale = 1.16; shRx = 0.48; shRy = 0.28; shY = 0.22; shAlpha = 0.25; dy = -0.07;
+      dw = 2.15 * z; dh = 1.05 * z;
+      shRx = dw * 0.46; shRy = dh * 0.26; shY = z * 0.22; shAlpha = 0.24; dy = -0.06;
+    } else if (type === 'grandStation') {
+      dw = 3.15 * z; dh = 1.35 * z;
+      shRx = dw * 0.47; shRy = dh * 0.26; shY = z * 0.24; shAlpha = 0.24; dy = -0.05;
     } else if (type === 'house') {
-      scale = 1.12; shRx = 0.45; shRy = 0.27; shY = 0.23; shAlpha = 0.24; dy = -0.06;
+      dw = z * 1.12; dh = dw; shRx = z * 0.45; shRy = z * 0.27; shY = z * 0.23; shAlpha = 0.24; dy = -0.06;
     } else if (type === 'tree') {
-      scale = 1.16; shRx = 0.43; shRy = 0.25; shY = 0.27; shAlpha = 0.22; dy = -0.07;
+      dw = z * 1.16; dh = dw; shRx = z * 0.43; shRy = z * 0.25; shY = z * 0.27; shAlpha = 0.22; dy = -0.07;
     } else if (type === 'pond') {
-      scale = 1.10; shRx = 0.47; shRy = 0.28; shY = 0.14; shAlpha = 0.14; dy = 0;
+      dw = z * 1.10; dh = dw; shRx = z * 0.47; shRy = z * 0.28; shY = z * 0.14; shAlpha = 0.14; dy = 0;
     } else if (type === 'tunnelTop') {
-      scale = 1.18; shRx = 0.52; shRy = 0.30; shY = 0.18; shAlpha = 0.26; dy = -0.06;
+      dw = z * 1.18; dh = dw; shRx = z * 0.52; shRy = z * 0.30; shY = z * 0.18; shAlpha = 0.26; dy = -0.06;
     } else {
-      scale = 1.08; shRx = 0.44; shRy = 0.26; shY = 0.22; shAlpha = 0.22; dy = -0.04;
+      dw = z * 1.08; dh = dw; shRx = z * 0.44; shRy = z * 0.26; shY = z * 0.22; shAlpha = 0.22; dy = -0.04;
     }
 
-    size = z * scale;
     ctx.save();
     // 부드러운 반투명 접지 그림자
-    ell(ctx, cx + z * 0.04, cy + z * shY, z * shRx, z * shRy, 'rgba(24, 52, 28, ' + shAlpha + ')');
+    ell(ctx, cx + z * 0.04, cy + shY, shRx, shRy, 'rgba(24, 52, 28, ' + shAlpha + ')');
 
     if (type === 'tree' && sway) {
       ctx.translate(cx, cy + z * 0.28);
       ctx.rotate(sway * 0.12);
-      ctx.drawImage(img, -size * 0.5, -size * 0.5 + z * (dy - 0.28), size, size);
+      ctx.drawImage(img, -dw * 0.5, -dh * 0.5 + z * (dy - 0.28), dw, dh);
     } else {
-      ctx.drawImage(img, cx - size * 0.5, cy - size * 0.5 + z * dy, size, size);
+      ctx.drawImage(img, cx - dw * 0.5, cy - dh * 0.5 + z * dy, dw, dh);
     }
 
-    if (type === 'pond') {
+    if (type === 'station' || type === 'grandStation') {
+      drawStationBadgeIfSet(ctx, type, cx, cy + z * dy, dw, dh, z, opt);
+    } else if (type === 'pond') {
       drawPondRipples(ctx, cx, cy, z, phase);
     }
     ctx.restore();
@@ -985,8 +1151,8 @@
     if (!ctx || z <= 0) { return; }
     opt = opt || {};
     var cx = px + z * 0.5, cy = py + z * 0.5;
-    var assetKey = type === 'tunnelTop' ? 'tunnel' : type;
-    var img = (type !== 'tunnelBase') ? getLoadedAsset(assetKey) : null;
+    // 터널은 회전(r%2)에 맞는 양방향 입체 돌 아치+잔디 언덕 프로시저럴 캐시 사용(1방향 정면 PNG 폐기)
+    var img = (type !== 'tunnelBase' && type !== 'tunnelTop') ? getLoadedAsset(type) : null;
 
     if (img) {
       drawDioramaImage(ctx, img, type, cx, cy, z, opt);
@@ -1004,6 +1170,7 @@
     var entry = cacheGet(key);
     if (!entry) {
       if (type === 'station') { entry = renderStationCanvas(bz); }
+      else if (type === 'grandStation') { entry = renderGrandStationCanvas(bz); }
       else if (type === 'house') { entry = renderHouseCanvas(bz, ci); }
       else if (type === 'tree') { entry = renderTreeCanvas(bz, ci); }
       else if (type === 'pond') { entry = renderPondCanvas(bz); }
@@ -1021,15 +1188,13 @@
       ctx.translate(cx, py + z * 0.78);
       ctx.rotate(sway * 0.14);
       ctx.drawImage(entry.cv, -dw * 0.5, -dh * 0.5 - z * 0.28, dw, dh);
-    } else if (type === 'station' && (r % 2 === 1)) {
-      ctx.translate(cx, cy);
-      ctx.transform(0, 1, 1, 0, 0, 0);
-      ctx.drawImage(entry.cv, -dw * 0.5, -dh * 0.5, dw, dh);
     } else {
       ctx.drawImage(entry.cv, cx - dw * 0.5, cy - dh * 0.5, dw, dh);
     }
 
-    if (type === 'pond') {
+    if (type === 'station' || type === 'grandStation') {
+      drawStationBadgeIfSet(ctx, type, cx, cy, type === 'grandStation' ? 3.15 * z : 2.15 * z, type === 'grandStation' ? 1.35 * z : 1.05 * z, z, opt);
+    } else if (type === 'pond') {
       drawPondRipples(ctx, cx, cy, z, phase);
     }
     ctx.restore();
@@ -1098,6 +1263,101 @@
     ctx.restore();
   }
 
+  // ---- 6. 브리오 손님/짐 (bunny/bear/luggage) + 목적지 테마 말풍선 ----
+  function resolveRiderAssetKey(kind) {
+    if (kind === 'bear') { return 'bear'; }
+    if (kind === 'luggage' || kind === 'bag' || kind === 'c') { return 'luggage'; }
+    if (kind === 'turtle') { return 'turtle'; }
+    return 'rabbit';
+  }
+
+  function drawRiderFallback(ctx, assetKey, sx, sy, size) {
+    var r = size * 0.34;
+    if (assetKey === 'luggage') {
+      rr(ctx, sx - r, sy - r * 1.45, r * 2, r * 1.45, r * 0.25);
+      ctx.fillStyle = '#81D4FA';
+      ctx.fill();
+      ctx.lineWidth = Math.max(1.2, size * 0.04);
+      ctx.strokeStyle = '#8D6E63';
+      ctx.stroke();
+      return;
+    }
+    var bodyCol = assetKey === 'bear' ? '#C68B59' : (assetKey === 'turtle' ? '#8BC34A' : '#FFFDF5');
+    circle(ctx, sx, sy - r * 0.85, r, bodyCol);
+    if (assetKey === 'rabbit') {
+      ell(ctx, sx - r * 0.35, sy - r * 2.0, r * 0.22, r * 0.55, bodyCol);
+      ell(ctx, sx + r * 0.35, sy - r * 2.0, r * 0.22, r * 0.55, bodyCol);
+    } else if (assetKey === 'bear') {
+      circle(ctx, sx - r * 0.65, sy - r * 1.55, r * 0.32, bodyCol);
+      circle(ctx, sx + r * 0.65, sy - r * 1.55, r * 0.32, bodyCol);
+    }
+    circle(ctx, sx - r * 0.3, sy - r * 0.95, r * 0.13, '#3E2723');
+    circle(ctx, sx + r * 0.3, sy - r * 0.95, r * 0.13, '#3E2723');
+  }
+
+  function drawDestThemeBubble(ctx, themeIdx, sx, topY, z) {
+    var th = getStationTheme(themeIdx);
+    var br = Math.max(10, z * 0.22);
+    var bw = br * 2.5;
+    var bh = br * 2.3;
+    var bx = sx;
+    var by = topY - bh * 0.58;
+    var radCorner = bh * 0.42;
+
+    ctx.save();
+    rr(ctx, bx - bw * 0.5 + 1.2, by - bh * 0.5 + 2, bw, bh, radCorner);
+    ctx.fillStyle = 'rgba(20, 40, 28, 0.24)';
+    ctx.fill();
+
+    rr(ctx, bx - bw * 0.5, by - bh * 0.5, bw, bh, radCorner);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.4, z * 0.025);
+    ctx.strokeStyle = th.bg;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(bx - bw * 0.16, by + bh * 0.5 - 1);
+    ctx.lineTo(bx, by + bh * 0.5 + bh * 0.22);
+    ctx.lineTo(bx + bw * 0.16, by + bh * 0.5 - 1);
+    ctx.closePath();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+
+    circle(ctx, bx, by, br * 0.86, rad(ctx, bx - br * 0.24, by - br * 0.24, br * 0.9, [[0, th.hi], [0.45, th.bg], [1, th.rim]]));
+    drawThemeSymbol(ctx, themeIdx, bx, by, br * 0.72);
+    ctx.restore();
+  }
+
+  function drawRider(ctx, kind, sx, sy, z, opt) {
+    if (!ctx || z <= 0) { return; }
+    opt = opt || {};
+    var assetKey = resolveRiderAssetKey(kind);
+    var sc = typeof opt.scale === 'number' ? opt.scale : 1;
+    var size = z * 0.50 * sc;
+    var ph = typeof opt.phase === 'number' ? opt.phase : 0;
+    var lift = typeof opt.lift === 'number' ? opt.lift : (opt.phase != null ? Math.abs(Math.sin(ph)) * z * 0.04 : 0);
+    var img = getLoadedAsset(assetKey);
+
+    ctx.save();
+    ell(ctx, sx, sy + size * 0.04, size * 0.34, size * 0.13, 'rgba(20, 44, 24, 0.24)');
+
+    if (img) {
+      ctx.save();
+      ctx.translate(sx, sy - lift);
+      if (opt.flip) { ctx.scale(-1, 1); }
+      ctx.drawImage(img, -size * 0.5, -size * 0.88, size, size);
+      ctx.restore();
+    } else {
+      drawRiderFallback(ctx, assetKey, sx, sy - lift, size);
+    }
+
+    if (opt.destThemeIdx != null) {
+      drawDestThemeBubble(ctx, opt.destThemeIdx, sx, sy - size * 0.90 - lift, z);
+    }
+    ctx.restore();
+  }
+
   preloadAssets();
 
   root.TrainSprites = {
@@ -1108,6 +1368,7 @@
     drawTrainCar: drawTrainCar,
     drawObject: drawObject,
     drawThought: drawThought,
+    drawRider: drawRider,
     clearCache: clearCache
   };
 

@@ -6,20 +6,23 @@
    단위: 시간은 초, 좌표는 칸. 난수는 seed로 정해진다(같은 seed + 같은 이벤트 = 같은 결과).
 
    공개 함수:
-     create(game, opt)     opt {seed 정수(기본 1)} → riders
+     create(game, opt)     opt {seed 정수(기본 1), onDelivered?(ev)} → riders
      riders.handle(ev)     ev: game.takeEvents() 배열 → 새 이벤트 배열
-                           처리: arrive(내리기, 타기, game.hold로 정차 1.6초), depart(새 손님), edit(지워진 역 정리), joined(기뻐함)
+                           처리: arrive(내리기, 타기, game.hold로 정차 1.6초), depart(새 손님), edit(지워진 역 정리), joined(기뻐함), trainRemove(탑승 목록 정리)
      riders.update(dt)     dt 초(한 번에 최대 0.1초만 진행) → 새 이벤트 배열. 달린 시간 10초마다 새 손님, 처음 1명과 짐 1개
-     riders.waiting(x, y)  역 칸의 기다리는 사람 [{id, kind 'p'|'c', look, to 그림표 번호 또는 -1(구경), wave, cheer}]
+     riders.waiting(x, y)  역 칸의 기다리는 사람 [{id, kind 'p'|'c', role 'bunny'|'bear'|'luggage', look, to 그림표 번호 또는 -1, destKey, destThemeIdx, wave, cheer}]
      riders.leaving(x, y)  막 내려 기뻐하는 사람 [{id, kind, look, age 초}] (2초 뒤 사라짐)
      riders.floating()     역이 지워져 떠오르는 사람 [{id, kind, look, x, y, age 초}] (1.5초 뒤 사라짐)
-     riders.onboard(i)     기차 i의 탄 사람 [{id, kind, look, to}] (손님 먼저, 짐 나중)
+     riders.onboard(i)     기차 i의 탄 사람 [{id, kind, role, look, to, destKey, destThemeIdx}] (손님 먼저, 짐 나중)
      riders.arrivals(x, y) 그 역에 내린 수(도착 수)
+     riders.stationTheme(x, y) 역 테마 번호 0~3(역이 아니면 -1)
+     riders.onDelivered(fn) 배달 완료 콜백 등록({x, y, kind, role, themeIdx, destKey, id, train, look})
      riders.dump()         → {q, on, c, byPos} 저장용. q[역], c[역]은 game.stations() 순서, on 길이는 기차 수로 clamp
                              byPos: {"x,y": {q:[...], c:n}} 좌표 기반 역별 대기/도착 맵
                              q/on 항목 {k 'p'|'c', l 그림 번호, to [x, y] 또는 null, s 정차 수}
      riders.load(obj)      dump 결과(또는 boards의 st.q 모양). byPos가 있으면 좌표 우선 매칭, 없으면 v1 인덱스 폴백 → 버린 수, obj가 이상하면 -1(상태 그대로)
-   이벤트(반환): spawn {id,x,y,kind}, wave {id,x,y}, cheer {id,x,y}, float {id,x,y}, board/alight {id,train,x,y,kind,look}
+   모듈 상수: THEMES (0 빨강 별, 1 파랑 달, 2 노랑 꽃, 3 초록 나무), KINDS
+   이벤트(반환): spawn {id,x,y,kind}, wave {id,x,y}, cheer {id,x,y}, float {id,x,y}, board/alight {id,train,x,y,kind,look}, delivered {id,train,x,y,kind,role,look,destKey,themeIdx}
    상태: 역별 기다리는 사람, 기차별 탄 사람, 역별 도착 수, 난수 */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) { module.exports = factory(); }
@@ -44,6 +47,19 @@
     c: { looks: 5, seats: 2, perStation: 1, rate: 0.3 }
   };
   var KIND_ORDER = ['p', 'c'];   // 탈 때와 보여 줄 때의 순서(손님 먼저)
+  var THEMES = [
+    { idx: 0, id: 'red_star', color: '#e53935', icon: 'star' },
+    { idx: 1, id: 'blue_moon', color: '#1e88e5', icon: 'moon' },
+    { idx: 2, id: 'yellow_flower', color: '#fbc02d', icon: 'flower' },
+    { idx: 3, id: 'green_tree', color: '#43a047', icon: 'tree' }
+  ];
+
+  function themeOfStation(st) { return st && isInt(st.i) && st.i >= 0 ? (st.i % THEMES.length) : -1; }
+  function riderRole(r) { return r.kind === 'c' ? 'luggage' : (r.look % 2 === 0 ? 'bunny' : 'bear'); }
+  function perStationCap(st, kind) {
+    var base = KINDS[kind].perStation;
+    return st && (st.grand || st.t === 'grandStation') ? base * 2 : base;
+  }
 
   function isNum(v) { return typeof v === 'number' && isFinite(v); }
   function isInt(v) { return isNum(v) && Math.floor(v) === v; }
@@ -85,6 +101,7 @@
     var leaveStamp = 0;      // 내리는 사람 목록 구성이 바뀔 때 커짐
     var mapCache = null, mapVer = -1;   // 역 표 캐시(선로 version이 같으면 재사용)
     var waitViews = {}, boardViews = [], leaveViews = {}, leaveViewsStamp = -1;
+    var deliveredCb = opt && typeof opt.onDelivered === 'function' ? opt.onDelivered : null;
 
     function emit(e) { out.push(e); }
     function riderEvent(type, r, train, x, y) {
@@ -128,12 +145,35 @@
       return set;
     }
 
-    /* 목적지: 같은 덩어리의 다른 역 무작위(지금 기차에 같은 목적지가 있으면 2배). 없으면 null(구경) */
+    function stationComps(st) {
+      var c;
+      if (typeof game.stationComponents === 'function') { return game.stationComponents(st.x, st.y); }
+      c = game.component(st.x, st.y);
+      return c >= 0 ? [c] : [];
+    }
+    function stationHasTrain(st, comps) {
+      var list = stationComps(st), i;
+      for (i = 0; i < list.length; i++) {
+        if (comps[list[i]]) { return true; }
+      }
+      return false;
+    }
+    function compsOverlap(a, b) {
+      var i, j;
+      for (i = 0; i < a.length; i++) {
+        for (j = 0; j < b.length; j++) {
+          if (a[i] === b[j]) { return true; }
+        }
+      }
+      return false;
+    }
+
+    /* 목적지: 같은 덩어리(대형역은 양쪽 복선 덩어리 포함)의 다른 역 무작위(지금 기차에 같은 목적지가 있으면 2배). 없으면 null(구경) */
     function chooseDest(st) {
-      var comp = game.component(st.x, st.y), cands = [], total = 0, dests = onTrainDests(), r, i;
+      var myComps = stationComps(st), cands = [], total = 0, dests = onTrainDests(), r, i;
       game.stations().forEach(function (o) {
         var k = keyOf(o.x, o.y), w;
-        if ((o.x === st.x && o.y === st.y) || comp < 0 || game.component(o.x, o.y) !== comp) { return; }
+        if ((o.x === st.x && o.y === st.y) || !myComps.length || !compsOverlap(myComps, stationComps(o))) { return; }
         w = dests[k] ? 2 : 1;
         cands.push({ key: k, w: w }); total += w;
       });
@@ -161,16 +201,16 @@
       for (i = 0; i < kinds.length; i++) {
         kind = kinds[i];
         cands = game.stations().filter(function (s) {      // eslint-disable-line no-loop-func
-          var list = waitingBy[keyOf(s.x, s.y)] || [], noTrain = !comps[game.component(s.x, s.y)];
+          var list = waitingBy[keyOf(s.x, s.y)] || [], noTrain = !stationHasTrain(s, comps);
           if (noTrain && list.length >= 1) { return false; }
-          return ofKind(list, kind).length < KINDS[kind].perStation;
+          return ofKind(list, kind).length < perStationCap(s, kind);
         });
         if (cands.length) { break; }
       }
       if (!cands.length) { return; }
       st = pick(cands);
       r = makeRider(kind, st);
-      r.wave = !comps[game.component(st.x, st.y)];
+      r.wave = !stationHasTrain(st, comps);
       addWaiting(st, r);
       emit({ type: 'spawn', id: r.id, x: st.x, y: st.y, kind: kind });
       if (r.wave) { emit({ type: 'wave', id: r.id, x: st.x, y: st.y }); }
@@ -178,12 +218,12 @@
 
     // 처음 열었을 때 손님 1명과 짐 1개. 기차가 닿는 역을 먼저 고른다(첫 판에서 바로 타게). 역이 하나뿐이면 둘 다 거기에서 구경
     function placeFirst() {
-      var list = game.stations(), comps = trainComponents(), reach = list.filter(function (s) { return comps[game.component(s.x, s.y)]; }), a, b, p, c;
+      var list = game.stations(), comps = trainComponents(), reach = list.filter(function (s) { return stationHasTrain(s, comps); }), a, b, p, c;
       if (!list.length) { return; }
       if (reach.length) { list = reach; }
       a = list[0]; b = list[list.length > 1 ? 1 : 0];
       p = makeRider('p', a); c = makeRider('c', b);
-      p.wave = !comps[game.component(a.x, a.y)]; c.wave = !comps[game.component(b.x, b.y)];
+      p.wave = !stationHasTrain(a, comps); c.wave = !stationHasTrain(b, comps);
       addWaiting(a, p); addWaiting(b, c);
       started = true;
     }
@@ -193,7 +233,7 @@
     }
 
     function alightAll(train, key, x, y, stMap) {
-      var rest = [], n = 0;
+      var rest = [], n = 0, st = stMap[key], dev;
       (onboard[train] || []).forEach(function (r) {
         r.stops++;
         if (mustAlight(r, key, stMap)) {
@@ -201,6 +241,15 @@
           arrivals[key] = (arrivals[key] || 0) + 1;
           leaving.push({ id: r.id, kind: r.kind, look: r.look, key: key, age: 0 }); leaveStamp++;
           riderEvent('alight', r, train, x, y);
+          if (r.to === key && st) {
+            dev = {
+              type: 'delivered', id: r.id, train: train, x: x, y: y,
+              kind: r.kind, role: riderRole(r), look: r.look,
+              destKey: key, themeIdx: themeOfStation(st)
+            };
+            emit(dev);
+            if (deliveredCb) { deliveredCb(dev); }
+          }
         } else { rest.push(r); }
       });
       onboard[train] = rest; stamp++;
@@ -246,12 +295,19 @@
       stamp++;
       game.stations().forEach(function (s) {
         (waitingBy[keyOf(s.x, s.y)] || []).forEach(function (r) {
-          if (!comps[game.component(s.x, s.y)]) { return; }
+          if (!stationHasTrain(s, comps)) { return; }
           if (!r.to) { r.to = chooseDest(s); }
           r.wave = false; r.cheer = true;
           emit({ type: 'cheer', id: r.id, x: s.x, y: s.y });
         });
       });
+    }
+
+    function onTrainRemove(e) {
+      if (isInt(e.train) && e.train >= 0 && e.train < onboard.length) {
+        onboard.splice(e.train, 1);
+        stamp++;
+      }
     }
 
     var riders = {};
@@ -260,7 +316,8 @@
       arrive: onArrive,
       depart: function () { spawnOne(null); },
       edit: cleanupStations,
-      joined: onJoined
+      joined: onJoined,
+      trainRemove: onTrainRemove
     };
 
     riders.handle = function (ev) {
@@ -294,7 +351,17 @@
     };
 
     function iconAt(key) { var s = key ? stationMap()[key] : null; return s ? s.i : -1; }
-    function view(r) { return { id: r.id, kind: r.kind, look: r.look, to: iconAt(r.to), wave: r.wave, cheer: r.cheer }; }
+    function themeAt(key) { var s = key ? stationMap()[key] : null; return s ? themeOfStation(s) : -1; }
+    function view(r) {
+      return {
+        id: r.id, kind: r.kind, role: riderRole(r), look: r.look,
+        to: iconAt(r.to), destKey: r.to, destThemeIdx: themeAt(r.to),
+        wave: r.wave, cheer: r.cheer
+      };
+    }
+
+    riders.stationTheme = function (x, y) { return themeAt(keyOf(x, y)); };
+    riders.onDelivered = function (fn) { deliveredCb = typeof fn === 'function' ? fn : null; };
 
     // 손님 상태(stamp)나 역(version)이 같으면 같은 배열을 다시 돌려준다
     riders.waiting = function (x, y) {
@@ -324,7 +391,12 @@
       if (!c || c.stamp !== stamp) {
         res = [];
         KIND_ORDER.forEach(function (k) {
-          ofKind(list, k).forEach(function (r) { res.push({ id: r.id, kind: r.kind, look: r.look, to: iconAt(r.to) }); });
+          ofKind(list, k).forEach(function (r) {
+            res.push({
+              id: r.id, kind: r.kind, role: riderRole(r), look: r.look,
+              to: iconAt(r.to), destKey: r.to, destThemeIdx: themeAt(r.to)
+            });
+          });
         });
         c = boardViews[i] = { stamp: stamp, list: res };
       }
@@ -382,7 +454,7 @@
           }
           if (!entry || typeof entry !== 'object') { counts.n++; continue; }
           w[key] = [];
-          loadGroup(entry.q, function (r) { return ofKind(w[key], r.kind).length < KINDS[r.kind].perStation; }, counts,
+          loadGroup(entry.q, function (r) { return ofKind(w[key], r.kind).length < perStationCap(stMap[key], r.kind); }, counts,
             function (r) { w[key].push(r); });
           if (entry.c !== undefined) {
             if (isInt(entry.c) && entry.c >= 0) { ar[key] = entry.c; } else { counts.n++; }
@@ -394,7 +466,7 @@
         for (i = 0; i < q.length; i++) {
           if (!sts[i]) { counts.n += isArray(q[i]) ? q[i].length : 1; continue; }
           key = keyOf(sts[i].x, sts[i].y); w[key] = [];
-          loadGroup(q[i], function (r) { return ofKind(w[key], r.kind).length < KINDS[r.kind].perStation; }, counts,
+          loadGroup(q[i], function (r) { return ofKind(w[key], r.kind).length < perStationCap(sts[i], r.kind); }, counts,
             function (r) { w[key].push(r); });
         }
         for (i = 0; i < c.length; i++) {
@@ -416,5 +488,5 @@
     return riders;
   }
 
-  return { create: create, KINDS: KINDS };
+  return { create: create, KINDS: KINDS, THEMES: THEMES };
 });

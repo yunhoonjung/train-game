@@ -122,10 +122,24 @@
 }
 .ms-num { font-size: 3.6vh; font-weight: 900; line-height: 1.1; color: #594633; margin-top: 2px; }
 .ms-pic { display: flex; align-items: center; justify-content: center; width: 100%; }
-.ms-pic .ms-ico { width: 28%; max-width: 50px; max-height: 8vh; height: auto; }
+.ms-pic .ms-ico { width: 28%; max-width: 50px; max-height: 8vh; height: auto; object-fit: contain; display: block; }
 .ms-pic .ms-arrow { width: 16%; max-width: 26px; }
-.ms-stars { display: flex; justify-content: center; width: 100%; }
-.ms-star { width: 5.2vh; max-width: 25%; max-height: 5.2vh; height: auto; }
+.ms-st-wrap { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.ms-st-wrap .ms-st-img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ms-st-dot {
+  position: absolute; right: -2px; top: -2px; width: 11px; height: 11px; border-radius: 50%;
+  border: 1.5px solid #fff; box-shadow: 0 2px 4px rgba(44, 34, 22, 0.25); pointer-events: none;
+}
+.ms-stars { display: flex; justify-content: center; align-items: center; width: 100%; }
+.ms-star {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 5.2vh; height: 5.2vh; max-width: 25%; max-height: 5.2vh; margin: 0 1px;
+}
+.ms-star-img { width: 100%; height: 100%; object-fit: contain; display: block; position: relative; z-index: 1; }
+.ms-star-off .ms-star-img { opacity: 0.22; }
+.ms-star-svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
+.ms-summary .ms-star { width: 20px; height: 20px; max-width: none; max-height: none; margin-right: 5px; }
+.ms-tab img.ms-tab-ico { width: 24px; height: 24px; margin-right: 6px; object-fit: contain; display: block; flex: none; }
 
 /* 다음 도전 역: 빛나는 에메랄드 글로우 */
 .ms-next {
@@ -157,7 +171,7 @@
 .ms-feat { display: flex; justify-content: center; width: 100%; }
 .ms-fico {
   width: 21%; max-width: 34px; max-height: 5.2vh; height: auto; margin: 0 3%; padding: 3px;
-  background: #fff; border-radius: 50%; box-sizing: border-box;
+  background: #fff; border-radius: 50%; box-sizing: border-box; object-fit: contain;
   border: 1.5px solid rgba(206, 178, 242, 0.88);
   box-shadow: 0 2px 6px rgba(102, 72, 148, 0.12);
 }
@@ -184,7 +198,7 @@
   .ms-card8 .ms-num { font-size: 2.3vh; }
   .ms-pic .ms-ico { max-height: 4.5vh; }
   .ms-fico { width: 22%; max-height: 3.4vh; }
-  .ms-star { width: 3.4vh; max-height: 3.4vh; }
+  .ms-star { width: 3.4vh; height: 3.4vh; max-height: 3.4vh; }
 }
 
 @media (max-width: 375px) and (orientation: portrait) {
@@ -206,7 +220,7 @@
   .ms-num { font-size: 18px; }
   .ms-card8 .ms-num { font-size: 15px; }
   .ms-fico { width: 19%; padding: 1px; }
-  .ms-star { width: 17px; }
+  .ms-star { width: 17px; height: 17px; }
 }
 
 /* 목표 줄: 상단 슬림 필 바 바로 아래 가운데 크림 유리 캡슐 */
@@ -221,7 +235,7 @@
   border: 1.5px solid rgba(255, 255, 255, 0.94); border-radius: 999px;
   box-shadow: 0 6px 18px rgba(68, 52, 34, 0.14);
 }
-.ms-ico { width: 40px; height: 40px; }
+.ms-ico { width: 40px; height: 40px; object-fit: contain; display: block; }
 .ms-arrow { width: 26px; }
 .ms-tick { display: none; position: absolute; right: -6px; top: -6px; width: 26px; height: 26px; }
 .ms-tick svg { width: 100%; height: 100%; }
@@ -231,28 +245,87 @@
 @-webkit-keyframes ms-pop { 0% { -webkit-transform: scale(1); } 40% { -webkit-transform: scale(1.24); } 100% { -webkit-transform: scale(1); } }
 @keyframes ms-pop { 0% { transform: scale(1); } 40% { transform: scale(1.24); } 100% { transform: scale(1); } }
 
-/* 클리어 */
+/* 클리어: 따뜻한 크림 유리 축하 카드 + 3D 금별 3개 + 3D 토이 버튼 + 둥근 파스텔 색종이 */
 .ms-clear {
-  background: rgba(30, 38, 46, 0.45);
-  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  background: rgba(30, 38, 46, 0.42);
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   overflow: hidden; box-sizing: border-box;
   padding: 8px 10px 16px; padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
 }
-.ms-bigstars { display: flex; margin-bottom: 4vh; }
-.ms-bigstars .ms-star { width: 14vh; max-width: 26vw; }
-.ms-row { display: flex; }
-.ms-row .ms-btn { width: 15vh; height: 15vh; max-width: 25vw; max-height: 25vw; margin: 0 2vh; padding: 14px; }
-.ms-ok { background: linear-gradient(145deg, #62e38c 0%, #28b463 100%); border-color: #fff; box-shadow: 0 10px 24px rgba(40, 180, 99, 0.34); }
-.ms-again { background: linear-gradient(145deg, #ffd070 0%, #f59e0b 100%); border-color: #fff; box-shadow: 0 10px 24px rgba(245, 158, 11, 0.34); }
-.ms-tolist { background: linear-gradient(145deg, #64b5f6 0%, #2196f3 100%); border-color: #fff; box-shadow: 0 10px 24px rgba(33, 150, 243, 0.34); }
+.ms-clear-card {
+  position: relative; z-index: 2; box-sizing: border-box;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-width: 280px; max-width: 92vw; padding: 24px 28px 26px;
+  border-radius: 28px;
+  background: -webkit-linear-gradient(180deg, rgba(255, 253, 248, 0.96) 0%, rgba(252, 245, 229, 0.95) 100%);
+  background: linear-gradient(180deg, rgba(255, 253, 248, 0.96) 0%, rgba(252, 245, 229, 0.95) 100%);
+  border: 2px solid rgba(255, 255, 255, 0.96);
+  box-shadow: 0 22px 48px rgba(44, 34, 22, 0.26), inset 0 2px 0 rgba(255, 255, 255, 0.98);
+  -webkit-animation: ms-card-in .32s cubic-bezier(.22, 1.25, .45, 1) both;
+  animation: ms-card-in .32s cubic-bezier(.22, 1.25, .45, 1) both;
+}
+@-webkit-keyframes ms-card-in { 0% { opacity: 0; -webkit-transform: scale(.88) translateY(16px); } 100% { opacity: 1; -webkit-transform: scale(1) translateY(0); } }
+@keyframes ms-card-in { 0% { opacity: 0; transform: scale(.88) translateY(16px); } 100% { opacity: 1; transform: scale(1) translateY(0); } }
+.ms-clear-crest {
+  width: 62px; height: 62px; margin-bottom: 10px; padding: 8px; border-radius: 50%; box-sizing: border-box;
+  background: -webkit-linear-gradient(145deg, #fff9e6 0%, #ffe6ad 100%);
+  background: linear-gradient(145deg, #fff9e6 0%, #ffe6ad 100%);
+  border: 2px solid rgba(255, 255, 255, 0.96);
+  box-shadow: 0 6px 16px rgba(212, 146, 48, 0.22);
+  display: flex; align-items: center; justify-content: center;
+}
+.ms-clear-crest-ico { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ms-bigstars { display: flex; align-items: center; justify-content: center; margin-bottom: 20px; }
+.ms-bigstars .ms-star {
+  width: 72px; height: 72px; max-width: 22vw; max-height: 22vw; margin: 0 6px;
+}
+.ms-bigstars .ms-star-on {
+  -webkit-animation: ms-star-pop .52s cubic-bezier(.22, 1.4, .45, 1) both;
+  animation: ms-star-pop .52s cubic-bezier(.22, 1.4, .45, 1) both;
+}
+@-webkit-keyframes ms-star-pop {
+  0% { opacity: 0; -webkit-transform: scale(0.3) rotate(-18deg); }
+  65% { opacity: 1; -webkit-transform: scale(1.18) rotate(6deg); }
+  100% { opacity: 1; -webkit-transform: scale(1) rotate(0deg); }
+}
+@keyframes ms-star-pop {
+  0% { opacity: 0; transform: scale(0.3) rotate(-18deg); }
+  65% { opacity: 1; transform: scale(1.18) rotate(6deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+.ms-row { display: flex; align-items: center; justify-content: center; }
+.ms-row .ms-btn {
+  width: 68px; height: 68px; max-width: 22vw; max-height: 22vw; margin: 0 10px; padding: 10px;
+  border-radius: 22px; border: 2px solid rgba(255, 255, 255, 0.96);
+}
+.ms-clear-btn-ico { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ms-ok {
+  background: linear-gradient(145deg, #d8fbe3 0%, #7ae69f 100%);
+  box-shadow: 0 8px 20px rgba(40, 180, 99, 0.28), 0 4px 0 #33b068;
+}
+.ms-again {
+  background: linear-gradient(145deg, #fff6db 0%, #ffd370 100%);
+  box-shadow: 0 8px 20px rgba(245, 158, 11, 0.26), 0 4px 0 #d99422;
+}
+.ms-tolist {
+  background: linear-gradient(145deg, #e5f3ff 0%, #8ac8fb 100%);
+  box-shadow: 0 8px 20px rgba(33, 150, 243, 0.26), 0 4px 0 #3d8cd6;
+}
+@media (max-height: 460px) {
+  .ms-clear-card { padding: 14px 20px 16px; border-radius: 22px; }
+  .ms-clear-crest { width: 44px; height: 44px; margin-bottom: 6px; padding: 6px; }
+  .ms-bigstars { margin-bottom: 12px; }
+  .ms-bigstars .ms-star { width: 52px; height: 52px; }
+  .ms-row .ms-btn { width: 54px; height: 54px; padding: 8px; border-radius: 18px; }
+}
 .ms-hidden { visibility: hidden; }
 .ms-conf {
-  position: absolute; top: -20px; width: 14px; height: 22px; border-radius: 4px;
-  -webkit-animation: ms-fall 1.8s linear infinite; animation: ms-fall 1.8s linear infinite;
+  position: absolute; top: -24px; border-radius: 999px; opacity: 0.92;
+  -webkit-animation: ms-fall 2.1s ease-in infinite; animation: ms-fall 2.1s ease-in infinite;
 }
-@-webkit-keyframes ms-fall { to { -webkit-transform: translateY(110vh) rotate(540deg); } }
-@keyframes ms-fall { to { transform: translateY(110vh) rotate(540deg); } }
+@-webkit-keyframes ms-fall { to { -webkit-transform: translateY(110vh) rotate(420deg); } }
+@keyframes ms-fall { to { transform: translateY(110vh) rotate(420deg); } }
 @media (max-width: 600px) {
   .ms-goal { margin: 0 .8vw; padding: 1vw 2.4vw; }
   .ms-ico { width: 8vw; height: 8vw; }
@@ -274,7 +347,7 @@
 }
 .pl-hint { border: 6px solid #ffd600; background: rgba(255, 238, 88, .35); }
 .pl-tap { background: none; -webkit-animation: pl-tapfinger .6s ease-in-out infinite alternate; animation: pl-tapfinger .6s ease-in-out infinite alternate; }
-.ms-finger { width: 100%; height: 100%; }
+.ms-finger { width: 100%; height: 100%; object-fit: contain; display: block; }
 @-webkit-keyframes pl-tapfinger { from { -webkit-transform: translateY(0); } to { -webkit-transform: translateY(10px); } }
 @keyframes pl-tapfinger { from { transform: translateY(0); } to { transform: translateY(10px); } }
 .pl-wait { background: #ff9800; border: 3px solid #fff; }

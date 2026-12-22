@@ -1,6 +1,6 @@
 /* 서비스 워커: 사전 저장 + 캐시 우선. 파일을 바꾸면 CACHE_VERSION을 올린다. */
 var CACHE_PREFIX = 'train-game-';
-var CACHE_VERSION = 'v14';
+var CACHE_VERSION = 'v15';
 var CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 
 var PRECACHE = [
@@ -43,12 +43,15 @@ var PRECACHE = [
   './assets/home-bg.jpg',
   './assets/grass-tile.jpg',
   './assets/obj-station.png',
+  './assets/obj-station-grand.png',
   './assets/obj-house.png',
   './assets/obj-tree.png',
   './assets/obj-pond.png',
   './assets/obj-tunnel.png',
   './assets/obj-crate.png',
   './assets/train-engine.png',
+  './assets/train-express.png',
+  './assets/train-diesel.png',
   './assets/train-coach.png',
   './assets/train-cargo.png',
   './assets/ico-rail.png',
@@ -58,7 +61,17 @@ var PRECACHE = [
   './assets/ico-undo.png',
   './assets/ico-home.png',
   './assets/ico-school.png',
-  './assets/ico-music.png'
+  './assets/ico-music.png',
+  './assets/ico-turtle.png',
+  './assets/ico-rabbit.png',
+  './assets/ico-bear.png',
+  './assets/ico-luggage.png',
+  './assets/ico-star.png',
+  './assets/ico-hand.png',
+  './assets/ico-next.png',
+  './assets/ico-replay.png',
+  './assets/ico-grid.png',
+  './assets/ico-speaker.png'
 ];
 
 self.addEventListener('install', function (e) {

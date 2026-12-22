@@ -11,8 +11,8 @@
      선로 편집: strokeStart/strokeTo/strokeEnd/strokeCancel/stroking, place, tapPiece, rotate, erase, clear, setStation
      되돌리기/다시하기: undo(), canUndo(), redo(), canRedo()
      스마트 배치/끝점: smartPlace(x, y, opt?), openEnds(), previewPath(end, toX, toY, opt?), commitPath(end, toX, toY, opt?)
-     읽기: get, connected, geometry, eachPiece, eachIn, component, stations, version, dirty
-     기차: startTrain, stopTrain, update, pose(i)->{x,y,angle,backward,state}, poses, setSpeed, reverse, hold, setKind
+     읽기: get, connected, geometry, eachPiece, eachIn, component, stations, stationZone, stationAtTrack, stationComponents, stationTheme, occupied, version, dirty
+     기차: startTrain, stopTrain, addTrain, removeTrain, trainCount, setTrainStyle, update, pose(i)->{x,y,angle,backward,state,style}, poses, setSpeed, reverse, hold, setKind
      분기: toggleSwitch, switchAt, exportSw
      개수: setBudget, getBudget, short
      이벤트/저장: takeEvents, dump, load
@@ -86,11 +86,14 @@
       return piece && !isFx ? board.kindOf(piece) : null;
     }
     function needOf(pairs) {
-      var need = { rail: 0, obj: 0 }, k, a, b;
+      var need = { rail: 0, obj: 0 }, k, a, b, ca, cb;
       for (k = 0; k < pairs.length; k++) {
         a = heldKind(pairs[k].p0, pairs[k].fx0);
         b = heldKind(pairs[k].p1, pairs[k].fx1);
-        if (a !== b) { if (b) { need[b]++; } if (a) { need[a]--; } }
+        ca = a ? board.pieceCost(pairs[k].p0) : 0;
+        cb = b ? board.pieceCost(pairs[k].p1) : 0;
+        if (a) { need[a] -= ca; }
+        if (b) { need[b] += cb; }
       }
       return need;
     }
@@ -483,18 +486,21 @@
         swRes = game.toggleSwitch(x, y);
         return { changed: swRes === 'now', action: 'switch', x: x, y: y, switchResult: swRes, piece: p };
       }
-      if (p.t === 'station') {
+      if (board.isStation(p)) {
         return { changed: false, action: 'station', x: x, y: y, piece: p };
       }
       if (p.t === 'mu') {
         noteVal = (x + y) % NOTE_COUNT;
-        if (rule === 'fixed') {
+        if (rule === 'fixed' || (sim.running && sim.occupied(x, y))) {
           emit({ type: 'notePreview', x: x, y: y, n: noteVal });
           return { changed: false, action: 'note', x: x, y: y, note: noteVal, piece: p };
         }
         ok = game.rotate(x, y);
         if (!ok) { emit({ type: 'notePreview', x: x, y: y, n: noteVal }); }
         return { changed: ok, action: 'note', x: x, y: y, note: noteVal, piece: board.get(x, y) };
+      }
+      if (sim.running && sim.occupied(x, y)) {
+        return { changed: false, action: 'blocked', x: x, y: y, piece: p };
       }
       if (p.t === 'tunnel') {
         if (rule === 'fixed') { return { changed: false, action: 'blocked', x: x, y: y, piece: p }; }
@@ -645,15 +651,24 @@
     game.eachPiece = board.eachPiece;
     game.eachIn = board.eachIn;
     game.stations = board.stations;
+    game.stationZone = board.stationZone;
+    game.stationAtTrack = board.stationAtTrack;
+    game.stationComponents = function (x, y) { return board.stationComponents(x, y, emitJoined); };
+    game.stationTheme = board.stationTheme;
     game.dirty = board.dirty;
     game.component = function (x, y) { return board.component(x, y, emitJoined); };
 
     // ---- 기차/분기 위임 ----
+    game.occupied = sim.occupied;
     game.toggleSwitch = sim.toggleSwitch;
     game.switchAt = sim.switchAt;
     game.exportSw = sim.exportSw;
     game.startTrain = function (x, y, from) { var ok = sim.startTrain(x, y, from); syncSimProps(); return ok; };
     game.stopTrain = function () { sim.stopTrain(); syncSimProps(); };
+    game.addTrain = function (trainOpt) { var idx = sim.addTrain(trainOpt); syncSimProps(); return idx; };
+    game.removeTrain = function (idx) { var ok = sim.removeTrain(idx); syncSimProps(); return ok; };
+    game.trainCount = sim.trainCount;
+    game.setTrainStyle = function (style, trainIdx) { return sim.setTrainStyle(style, trainIdx); };
     game.update = function (dt) { return sim.update(dt); };
     game.pose = sim.pose;
     game.poses = sim.poses;

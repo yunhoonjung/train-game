@@ -65,30 +65,38 @@
   50% { transform: scale(1.09); opacity: 1; }
 }
 
-/* ---- 3D 클레이 느낌 손가락 가이드 ---- */
+/* ---- 3D 클레이 손가락 가이드 ---- */
 .tt-hand,
 .tt-ghost-hand {
   position: fixed;
   width: 56px;
   height: 56px;
   pointer-events: none;
-  -webkit-filter: drop-shadow(0 6px 10px rgba(48, 36, 22, 0.30));
-  filter: drop-shadow(0 6px 10px rgba(48, 36, 22, 0.30));
 }
-.tt-hand-svg {
+.tt-hand-img {
   display: block;
   width: 100%;
   height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.tt-tap-ring {
+  position: absolute;
+  left: 10px;
+  top: 2px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 3px solid #ffd166;
+  box-sizing: border-box;
   pointer-events: none;
 }
 
-.tt-layer.tt-mode-tap .tt-hand-svg {
+.tt-layer.tt-mode-tap .tt-hand-img {
   -webkit-animation: ttHandTap 1.3s ease-in-out infinite;
   animation: ttHandTap 1.3s ease-in-out infinite;
 }
 .tt-layer.tt-mode-tap .tt-tap-ring {
-  -webkit-transform-origin: 24px 14px;
-  transform-origin: 24px 14px;
   -webkit-animation: ttTapRing 1.3s ease-in-out infinite;
   animation: ttTapRing 1.3s ease-in-out infinite;
 }
@@ -96,19 +104,19 @@
 .tt-layer.tt-mode-drag .tt-tap-ring {
   opacity: 0;
 }
-.tt-layer.tt-mode-drag .tt-hand-svg.tt-drag-0 {
+.tt-layer.tt-mode-drag .tt-hand-img.tt-drag-0 {
   -webkit-animation: ttDrag0 1.6s ease-in-out infinite;
   animation: ttDrag0 1.6s ease-in-out infinite;
 }
-.tt-layer.tt-mode-drag .tt-hand-svg.tt-drag-1 {
+.tt-layer.tt-mode-drag .tt-hand-img.tt-drag-1 {
   -webkit-animation: ttDrag1 1.6s ease-in-out infinite;
   animation: ttDrag1 1.6s ease-in-out infinite;
 }
-.tt-layer.tt-mode-drag .tt-hand-svg.tt-drag-2 {
+.tt-layer.tt-mode-drag .tt-hand-img.tt-drag-2 {
   -webkit-animation: ttDrag2 1.6s ease-in-out infinite;
   animation: ttDrag2 1.6s ease-in-out infinite;
 }
-.tt-layer.tt-mode-drag .tt-hand-svg.tt-drag-3 {
+.tt-layer.tt-mode-drag .tt-hand-img.tt-drag-3 {
   -webkit-animation: ttDrag3 1.6s ease-in-out infinite;
   animation: ttDrag3 1.6s ease-in-out infinite;
 }
@@ -121,7 +129,7 @@
 .tt-layer.tt-ghost-on .tt-ghost-hand {
   opacity: 0.78;
 }
-.tt-layer.tt-ghost-on .tt-ghost-hand .tt-hand-svg {
+.tt-layer.tt-ghost-on .tt-ghost-hand .tt-hand-img {
   -webkit-animation: ttGhostPulse 1.05s ease-in-out infinite;
   animation: ttGhostPulse 1.05s ease-in-out infinite;
 }

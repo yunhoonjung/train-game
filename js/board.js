@@ -22,9 +22,10 @@
      component(x, y), refreshComponents(onJoined), dirty(), markDirty(x, y), markAllDirty(), touchComp()
      setSwitchReader(fn)             fn(x, y) → 열린 길 배열 또는 null (분기 상태 반영)
      smartSpec(x, y, opt?)           빈 칸(x,y) 스마트 자동연결 결과 {t, r, mask}
-     cycleSpecs(x, y, opt?)          인접 연결 가능한 straight/curve 후보 목록 [{t, r}, ...]
+     cycleSpecs(x, y, opt?)          인접 연결 가능한 straight/curve/cross 후보 목록 [{t, r}, ...]
      openEnds()                      열린 끝점 배열 [{x, y, dir, ux, uy, px, py, ringX, ringY, nx, ny}]
      previewPath(startEnd, toX, toY, opt?)  직교 최단(회피) 경로 및 스냅/예산 계산
+     isGrandStation(p), pieceCost(p), stationTheme(x, y), stationZone(x, y), stationAtTrack(x, y), stationComponents(x, y)
      loadPieces(list, fixed, fxList), loadStations(list), dumpPieces(), dumpFixed(), isLegacyY(x, y), reset(w, h) */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) { module.exports = factory(require('./grid.js')); }
@@ -73,7 +74,8 @@
         station: { links: [[1, 3]], no: 2, onStraight: true, station: true, c: 'obj' },
         tunnel: { links: [[1, 3]], no: 3, onStraight: true, c: 'obj' },
         cross: { links: [[1, 3], [0, 2]], no: 4, c: 'rail', sw: { states: [[[1, 3], [0, 2]], [[0, 3], [1, 2]], [[0, 1], [2, 3]]] } },
-        mu: { links: [[1, 3]], no: 8, onStraight: true, c: 'rail', note: true }
+        mu: { links: [[1, 3]], no: 8, onStraight: true, c: 'rail', note: true },
+        grandStation: { links: [[1, 3]], no: 9, station: true, grand: true, c: 'obj', budgetCost: 2 }
       },
       cross: 'cross',
       byTurn: { 1: 'curve', 2: 'straight' },
@@ -125,6 +127,7 @@
   }
 
   function rotations(shape, type) {
+    if (shape.pieces[type].grand) { return 1; }
     var first = linkKey(shape, { t: type, r: 0 });
     var r = 1;
     while (r < shape.n && linkKey(shape, { t: type, r: r }) !== first) { r++; }
@@ -177,10 +180,18 @@
     };
   }
 
-  // allowed 배열이 주어지면 포함 여부 확인, 생략 시 모두 허용
+  // allowed 배열이 주어지면 포함 여부 확인, 생략 시 모두 허용('switch'는 'cross' 별칭)
   function isAllowed(opt, type) {
-    if (!opt || !isArray(opt.allowed)) { return type === 'cross' ? !(opt && opt.allowCross === false) : true; }
-    if (type === 'cross' && opt.allowCross === false) { return false; }
+    if (!opt) { return true; }
+    if (type === 'cross') {
+      if (isArray(opt.allowed)) {
+        if (opt.allowed.indexOf('switch') >= 0) { return true; }
+        if (opt.allowCross === false) { return false; }
+        return opt.allowed.indexOf('cross') >= 0;
+      }
+      return opt.allowCross !== false;
+    }
+    if (!isArray(opt.allowed)) { return true; }
     return opt.allowed.indexOf(type) >= 0;
   }
 
@@ -262,6 +273,83 @@
     function get(x, y) { return grid.get(x, y); }
     function atKey(key) { return grid.get(keyX(key), keyY(key)); }
     function isStation(p) { return !!(p && shape.pieces[p.t].station); }
+    function isGrandStation(p) { return !!(p && shape.pieces[p.t].grand); }
+    function pieceCost(p) {
+      var def = p ? shape.pieces[p.t] : null;
+      return def && isNum(def.budgetCost) ? def.budgetCost : 1;
+    }
+    function stationTheme(x, y) {
+      var p = get(x, y);
+      return isStation(p) && isInt(p.i) && p.i >= 0 ? (p.i % 4) : -1;
+    }
+    function stationZone(x, y) {
+      var p = get(x, y), tracks = [], dx;
+      if (!isStation(p)) { return null; }
+      if (isGrandStation(p)) {
+        for (dx = -1; dx <= 1; dx++) { tracks.push({ x: x + dx, y: y - 1, track: 'upper' }); }
+        for (dx = -1; dx <= 1; dx++) { tracks.push({ x: x + dx, y: y + 1, track: 'lower' }); }
+        return { x: x, y: y, width: 3, grand: true, rows: [y - 1, y + 1], tracks: tracks };
+      }
+      return {
+        x: x, y: y, width: 2, grand: false,
+        tracks: [{ x: x, y: y, track: 'main' }, { x: x + 1, y: y, track: 'main' }]
+      };
+    }
+    function stationAtTrack(x, y) {
+      var p, sy, sx, rIdx, cIdx, dxs = [0, -1, 1], dys = [1, -1];
+      if (!inside(x, y)) { return null; }
+      p = get(x, y);
+      if (isStation(p)) {
+        return {
+          x: x, y: y, key: keyOf(x, y), grand: isGrandStation(p), primary: true, stopCell: true,
+          track: isGrandStation(p) ? 'center' : 'main'
+        };
+      }
+      for (rIdx = 0; rIdx < dys.length; rIdx++) {
+        sy = y + dys[rIdx];
+        for (cIdx = 0; cIdx < dxs.length; cIdx++) {
+          sx = x + dxs[cIdx];
+          if (!inside(sx, sy)) { continue; }
+          p = get(sx, sy);
+          if (isGrandStation(p)) {
+            return {
+              x: sx, y: sy, key: keyOf(sx, sy), grand: true, primary: false,
+              stopCell: cIdx === 0, track: dys[rIdx] === 1 ? 'upper' : 'lower'
+            };
+          }
+        }
+      }
+      if (inside(x - 1, y)) {
+        p = get(x - 1, y);
+        if (p && p.t === 'station') {
+          return {
+            x: x - 1, y: y, key: keyOf(x - 1, y), grand: false, primary: false,
+            stopCell: !connected(x - 1, y, 1), track: 'main'
+          };
+        }
+      }
+      return null;
+    }
+    function stationComponents(x, y, onJoined) {
+      var p = get(x, y), out = [], zone, k, t, cid;
+      if (!isStation(p)) { return out; }
+      refreshComponents(onJoined);
+      zone = stationZone(x, y);
+      cid = has(comp, keyOf(x, y)) ? comp[keyOf(x, y)] : -1;
+      if (cid >= 0) { out.push(cid); }
+      if (isGrandStation(p)) {
+        for (k = 0; k < zone.tracks.length; k++) {
+          t = zone.tracks[k];
+          if (!inside(t.x, t.y) || !get(t.x, t.y)) { continue; }
+          cid = has(comp, keyOf(t.x, t.y)) ? comp[keyOf(t.x, t.y)] : -1;
+          if (cid >= 0 && out.indexOf(cid) < 0) { out.push(cid); }
+        }
+      } else if (inside(x + 1, y) && get(x + 1, y) && !connected(x, y, 1)) {
+        cid = has(comp, keyOf(x + 1, y)) ? comp[keyOf(x + 1, y)] : -1;
+        if (cid >= 0 && out.indexOf(cid) < 0) { out.push(cid); }
+      }
+      return out;
+    }
     function kindOf(p) { return p ? shape.pieces[p.t].c || null : null; }
     function swDef(p) { return p ? shape.pieces[p.t].sw || null : null; }
     function opp(d) { return (d + n / 2) % n; }
@@ -435,9 +523,12 @@
 
     function cycleSpecs(x, y, opt) {
       var prof = neighborProfile(x, y);
-      var dirs = [], d, a, b, sp, seen = {}, list = [];
+      var dirs = [], d, a, b, sp, seen = {}, list = [], straights = [], curves = [];
       var allowStraight = opt ? isAllowed(opt, 'straight') : true;
       var allowCurve = opt ? isAllowed(opt, 'curve') : true;
+      var allowCross = opt ? isAllowed(opt, 'cross') : true;
+      var trackHasHoriz = !!(prof.trackMask & 10);
+      var trackHasVert = !!(prof.trackMask & 5);
       for (d = 0; d < n; d++) {
         if (prof.mask & (1 << d)) { dirs.push(d); }
       }
@@ -447,9 +538,16 @@
           if ((sp.t === 'straight' && !allowStraight) || (sp.t === 'curve' && !allowCurve)) { continue; }
           if (!seen[sp.t + ':' + sp.r]) {
             seen[sp.t + ':' + sp.r] = true;
-            list.push(sp);
+            if (sp.t === 'straight') { straights.push(sp); } else { curves.push(sp); }
           }
         }
+      }
+      list = straights.concat(curves);
+      if (allowCross && (dirs.length >= 2 || (trackHasHoriz && trackHasVert))) {
+        if (!list.length && allowStraight) {
+          list.push({ t: 'straight', r: trackHasHoriz ? 0 : 1 });
+        }
+        list.push({ t: 'cross', r: 0 });
       }
       return list;
     }
@@ -722,6 +820,12 @@
     board.setCell = setCell;
     board.isFixed = isFixed;
     board.isStation = isStation;
+    board.isGrandStation = isGrandStation;
+    board.pieceCost = pieceCost;
+    board.stationTheme = stationTheme;
+    board.stationZone = stationZone;
+    board.stationAtTrack = stationAtTrack;
+    board.stationComponents = stationComponents;
     board.kindOf = kindOf;
     board.swDef = swDef;
     board.openLinks = openLinks;
@@ -745,7 +849,9 @@
       keys.sort(byNumber);
       return keys.map(function (key) {
         var p = atKey(key);
-        return { x: keyX(key), y: keyY(key), i: p.i, n: p.n };
+        var o = { x: keyX(key), y: keyY(key), i: p.i, n: p.n };
+        if (isGrandStation(p)) { o.t = p.t; o.grand = true; }
+        return o;
       });
     };
     board.dirty = function () { var box = dirtyBox; dirtyBox = null; return box; };

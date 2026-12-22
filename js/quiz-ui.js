@@ -22,7 +22,7 @@ var TrainQuizUi = (function () {
   var ICON_BACK = '<svg viewBox="0 0 48 48"><path d="M30 8L14 24l16 16" fill="none" stroke="#5d4e3e" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   var ICON_SPROUT = '<svg viewBox="0 0 48 48"><path d="M24 42V24" stroke="#558b2f" stroke-width="5" stroke-linecap="round"/><path d="M24 26C10 28 8 16 8 12c12 0 17 5 16 14z" fill="#8bc34a"/><path d="M24 22c0-10 8-14 18-14 0 10-6 15-18 14z" fill="#aed581"/></svg>';
   var ICON_TREE = '<svg viewBox="0 0 48 48"><rect x="21" y="30" width="6" height="14" fill="#8d6e4a"/><circle cx="24" cy="20" r="14" fill="#43a047"/><circle cx="19" cy="16" r="6" fill="#81c784"/><circle cx="30" cy="22" r="3" fill="#e53935"/></svg>';
-  var ICON_FINGER = '<svg viewBox="0 0 48 48"><path d="M16 22V9a4 4 0 018 0v13l9 2c4 1 6 4 5 8l-2 9c-1 3-3 4-6 4H21c-3 0-5-1-6-3L8 31a3 3 0 015-3l3 3z" fill="#ffcc99" stroke="#a1662f" stroke-width="2.5" stroke-linejoin="round"/></svg>';
+  var ICON_FINGER = '<img src="./assets/ico-hand.png" alt="">';
   var ICON_SPARK = '<svg viewBox="0 0 48 48"><path d="M24 4l4 14 14 4-14 4-4 14-4-14-14-4 14-4z" fill="#ffe082" stroke="#ffb300" stroke-width="2" stroke-linejoin="round"/></svg>';
 
   var rootEl = null, panelEl = null, mainEl = null, fingerEl = null;
@@ -111,8 +111,8 @@ var TrainQuizUi = (function () {
   }
 
   function gainHtml(card, kind) {
-    var s = '', i, icon = kind === 'obj' ? ICON_OBJ : ICON_RAIL;
-    for (i = 0; i < card.gain; i++) { s += icon; }
+    var s = '', i, src = kind === 'obj' ? './assets/ico-deco.png' : './assets/ico-rail.png';
+    for (i = 0; i < card.gain; i++) { s += '<img class="tq-gain-ico" src="' + src + '" alt="">'; }
     return '<div class="tq-gain">' + s + '</div><div class="tq-plus">+' + card.gain + '</div>';
   }
 
@@ -143,7 +143,11 @@ var TrainQuizUi = (function () {
 
   /* ---------- 화면 만들기 ---------- */
   function btnHtml(act, icon, cls) { return '<div class="tq-btn ' + (cls || '') + '" data-act="' + act + '">' + icon + '</div>'; }
-  function kidIcon() { return state.edu.cur === 'tree' ? ICON_TREE : ICON_SPROUT; }
+  function kidIcon() {
+    return state.edu.cur === 'tree'
+      ? '<img class="tq-kid-img" src="./assets/obj-tree.png" alt="">'
+      : ICON_SPROUT;
+  }
 
   function renderCards() {
     var s = '<div class="tq-bar">' + btnHtml('kid', kidIcon(), 'tq-kid') + supplyMeterHtml(0) + btnHtml('x', ICON_X, 'tq-x') +
@@ -277,16 +281,16 @@ var TrainQuizUi = (function () {
   }
 
   function fxHtml(gain, kind) {
-    var s = '', i, icon = kind === 'obj' ? ICON_OBJ : ICON_RAIL, xPct, delay;
+    var s = '', i, src = kind === 'obj' ? './assets/ico-deco.png' : './assets/ico-rail.png', xPct, delay;
     for (i = 0; i < gain; i++) {
       xPct = Math.round(14 + (i + 0.5) / gain * 72);
       delay = i * 45;
-      s += icon.replace('<svg ', '<svg class="tq-fx-tok" style="left:' + xPct + '%;-webkit-animation-delay:' + delay + 'ms;animation-delay:' + delay + 'ms" ');
+      s += '<img class="tq-fx-tok" src="' + src + '" alt="" style="left:' + xPct + '%;-webkit-animation-delay:' + delay + 'ms;animation-delay:' + delay + 'ms">';
     }
     for (i = 0; i < 4; i++) {
       xPct = 20 + i * 20;
       delay = 100 + i * 70;
-      s += ICON_SPARK.replace('<svg ', '<svg class="tq-fx-spk" style="left:' + xPct + '%;-webkit-animation-delay:' + delay + 'ms;animation-delay:' + delay + 'ms" ');
+      s += '<img class="tq-fx-spk" src="./assets/ico-star.png" alt="" style="left:' + xPct + '%;-webkit-animation-delay:' + delay + 'ms;animation-delay:' + delay + 'ms">';
     }
     return s + '<div class="tq-fxnum">+' + gain + '</div>';
   }

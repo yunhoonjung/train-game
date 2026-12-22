@@ -8,10 +8,14 @@
      sim.running, sim.speed      현재 출발/멈춤 상태와 목표 속도(초당 칸)
      sim.startTrain(x?, y?, from?) → 선로가 없으면 false
      sim.stopTrain()
+     sim.addTrain(opt?)          최대 4대. opt {x?, y?, from?, style?, kind?, run?} → 새 기차 번호 또는 -1
+     sim.removeTrain(idx?)       idx 생략 시 마지막 기차 제거 → 성공 여부
+     sim.trainCount()            → 현재 기차 대수
+     sim.setTrainStyle(style, trainIdx?)  'steam'|'express'|'diesel'. 생략 시 전체 기차 변경 + 'style' 이벤트
      sim.update(dt)              한 번에 최대 0.1초 진행 → 움직였거나 정차 시간이 흘렀으면 true
-     sim.pose(i)                 → {x, y, angle, backward, state} 또는 null
+     sim.pose(i)                 → {x, y, angle, backward, state, style} 또는 null
                                    state: 'idle'|'run'|'station'|'wait'|'blocked'|'turn'
-     sim.poses(i)                → [{x, y, angle, kind, shown}] 또는 []
+     sim.poses(i)                → [{x, y, angle, kind, shown, style}] 또는 []
      sim.setSpeed(v), sim.reverse(i), sim.hold(i, sec), sim.setKind(i, kind)
      sim.toggleSwitch(x, y)      → 'now'|'reserved'|'cancelled'|false
      sim.switchAt(x, y)          → {state, pending, locked} 또는 null
@@ -30,11 +34,14 @@
 
   var EPS = 1e-9;
   var MAX_DT = 0.1;          // 초. 긴 멈춤 뒤에도 상태가 튀지 않게
-  var MAX_TRAINS = 3;
+  var MAX_TRAINS = 4;
   var CAR_HALF = 0.38;       // 차량 중심에서 앞뒤 끝까지(칸)
   var CAR_GAP = 0.78;        // 차량 중심 사이(칸)
   var END_GAP = 0.42;        // 막다른 길: 선로 끝에서 멈춤 거리(칸)
   var END_WAIT_S = 0.3;      // 막다른 길 정지 시간(초)
+  var FOLLOW_WAIT_S = 0.15;  // 앞 기차 대기 시간(초)
+  var COLLIDE_DIST = 0.66;   // 근접 충돌 판정 거리(칸)
+  var COLLIDE_PROBE = 0.55;  // 진행 방향 앞쪽 탐색 거리(칸)
   var STATION_WAIT_S = 0.8;  // 역 기본 정차 시간(초)
   var RESTOP_DIST = 1;       // 출발 뒤 같은 역 재정차 최소 거리(칸)
   var START_S = 0.5, BRAKE_S = 0.4, TURN_S = 0.3, SPEED_CHANGE_S = 0.5;
@@ -42,6 +49,9 @@
   var BOUNCE_LEN = 1.3;
   var SPEEDS = [1.5, 2.6];   // 저장 sp 0 거북이, 1 토끼
   var KINDS = ['steam', 'diesel', 'fast'];
+  var STYLES = ['steam', 'express', 'diesel'];
+  var KIND_BY_STYLE = { steam: 'steam', express: 'fast', diesel: 'diesel' };
+  var STYLE_BY_KIND = { steam: 'steam', fast: 'express', diesel: 'diesel' };
   var VEHICLES = ['engine', 'car1', 'car2'];
   var SWITCH_STATES = 3;
   var NOTE_COUNT = 7;
@@ -253,8 +263,8 @@
     // ---- 기차 놓기와 선로 변경 ----
     function newTrain() {
       return {
-        kind: KINDS[0], on: false, path: [], e: 0, dir: 1, lead: 0, cars: -1, bounce: false,
-        v: 0, target: null, rate: 0, turning: false, wait: 0, waitKind: null, stopAt: -1,
+        kind: KINDS[0], style: STYLES[0], on: false, path: [], e: 0, dir: 1, lead: 0, cars: -1, bounce: false,
+        v: 0, target: null, rate: 0, turning: false, wait: 0, waitKind: null, endCause: null, stopAt: -1, stopMeta: null,
         stopKey: -1, since: RESTOP_DIST, loop: {}, last: null, x: 0, y: 0, a: 0, b: 0
       };
     }
@@ -262,7 +272,7 @@
     function resetPath(tr, x, y, a, b, s) {
       tr.path = [seg(x, y, a, b)];
       tr.e = s; tr.dir = 1; tr.lead = 0; tr.on = true; tr.turning = false;
-      tr.wait = 0; tr.waitKind = null; tr.loop = {};
+      tr.wait = 0; tr.waitKind = null; tr.endCause = null; tr.stopMeta = null; tr.loop = {};
       tr.stopKey = board.keyOf(x, y); tr.since = 0;
       settle(tr);
     }
@@ -324,7 +334,14 @@
       var q, loc, s, ex, c;
       if (!tr.on) { if (tr.last) { jumpNearest(tr, tr.last); } return; }
       q = leadPos(tr); loc = locate(tr, q, tr.dir); s = tr.path[loc.i];
-      if (validSeg(s)) { cutInvalid(tr, loc.i); settle(tr); return; }
+      if (validSeg(s)) {
+        cutInvalid(tr, loc.i);
+        settle(tr);
+        if (tr.waitKind === 'end' && tr.endCause === 'end' && !deadAhead(tr, locate(tr, leadPos(tr), tr.dir).i)) {
+          tr.wait = 0; tr.waitKind = null; tr.endCause = null;
+        }
+        return;
+      }
       if (board.get(s.x, s.y)) { reorient(tr, loc, q); return; }
       ex = tr.dir > 0 ? s.b : s.a;
       if (board.facing(s.x, s.y, ex)) {
@@ -419,15 +436,48 @@
     }
 
     function stationAhead(tr, s, loc, q) {
-      var key = board.keyOf(s.x, s.y), d;
-      if (!board.isStation(board.get(s.x, s.y))) { return Infinity; }
+      var st = board.stationAtTrack(s.x, s.y), d;
+      if (!st || !st.stopCell) { return null; }
       d = tr.dir > 0 ? loc.start + s.len / 2 - q : q - loc.start - s.len / 2;
-      if (d < -1e-7 || (key === tr.stopKey && tr.since + d < RESTOP_DIST)) { return Infinity; }
-      return Math.max(d, 0);
+      if (d < -1e-7 || (st.key === tr.stopKey && tr.since + d < RESTOP_DIST)) { return null; }
+      return { dist: Math.max(d, 0), key: st.key, grand: st.grand, track: st.track, stopX: s.x, stopY: s.y };
+    }
+
+    function trainAhead(tr) {
+      var myIdx, p0, myAngle, hx, hy, probeX, probeY, oi, other, j, op, dx, dy, dNow, dAhead, oLead, oAngle, dot;
+      if (sim.trains.length <= 1 || !tr.on) { return null; }
+      myIdx = sim.trains.indexOf(tr);
+      p0 = pointOn(tr, leadPos(tr));
+      myAngle = p0.angle + (tr.dir < 0 ? Math.PI : 0);
+      hx = Math.cos(myAngle); hy = Math.sin(myAngle);
+      probeX = p0.x + hx * COLLIDE_PROBE;
+      probeY = p0.y + hy * COLLIDE_PROBE;
+      for (oi = 0; oi < sim.trains.length; oi++) {
+        if (oi === myIdx) { continue; }
+        other = sim.trains[oi];
+        if (!other.on) { continue; }
+        for (j = 0; j <= other.cars; j++) {
+          if (!carShown(other, j)) { continue; }
+          op = pointOn(other, carPos(other, j));
+          dx = op.x - p0.x; dy = op.y - p0.y;
+          dNow = Math.sqrt(dx * dx + dy * dy);
+          dx = op.x - probeX; dy = op.y - probeY;
+          dAhead = Math.sqrt(dx * dx + dy * dy);
+          if (dAhead >= dNow - 1e-4) { continue; }
+          if (dAhead < COLLIDE_DIST) {
+            oLead = pointOn(other, leadPos(other));
+            oAngle = oLead.angle + (other.dir < 0 ? Math.PI : 0);
+            dot = hx * Math.cos(oAngle) + hy * Math.sin(oAngle);
+            if (j === other.lead && dot < -0.3) { return 'train_reverse'; }
+            return 'train_wait';
+          }
+        }
+      }
+      return null;
     }
 
     function moveLead(tr, dist) {
-      var moved = 0, guard = 0, q, loc, s, toBound, toLimit, toStation, step;
+      var moved = 0, guard = 0, q, loc, s, toBound, toLimit, stInfo, toStation, step;
       while (dist - moved > EPS && guard++ < 1000) {
         q = leadPos(tr); loc = locate(tr, q, tr.dir); s = tr.path[loc.i];
         toBound = tr.dir > 0 ? loc.start + s.len - q : q - loc.start;
@@ -437,11 +487,17 @@
         }
         toLimit = deadAhead(tr, loc.i) ? toBound - END_GAP : Infinity;
         if (toLimit <= EPS) { return { moved: moved, stop: 'end' }; }
-        toStation = stationAhead(tr, s, loc, q);
+        stInfo = stationAhead(tr, s, loc, q);
+        toStation = stInfo ? stInfo.dist : Infinity;
         step = Math.min(dist - moved, toBound, toLimit, toStation);
         tr.e += tr.dir * step; moved += step; tr.since += step;
         if (step === toLimit) { return { moved: moved, stop: 'end' }; }
-        if (step === toStation) { return { moved: moved, stop: 'station', key: board.keyOf(s.x, s.y) }; }
+        if (step === toStation) {
+          return {
+            moved: moved, stop: 'station', key: stInfo.key,
+            grand: stInfo.grand, track: stInfo.track, stopX: stInfo.stopX, stopY: stInfo.stopY
+          };
+        }
       }
       return { moved: moved, stop: null };
     }
@@ -452,29 +508,60 @@
       tr.turning = false;
       tr.target = null;
       tr.loop = {};
+      tr.endCause = null;
       tr.lead = Math.max(pickLead(tr), 0);
       publish(tr);
     }
 
     function arrive(tr, res) {
+      var sx, sy, ev;
       tr.v = 0; tr.target = null;
       if (res.stop === 'end') {
-        tr.wait = END_WAIT_S; tr.waitKind = 'end';
+        tr.wait = END_WAIT_S; tr.waitKind = 'end'; tr.endCause = 'end';
         publish(tr);
         trainEvent('reverse', tr, { cause: 'end' });
         return;
       }
+      if (res.stop === 'train_reverse') {
+        tr.wait = END_WAIT_S; tr.waitKind = 'end'; tr.endCause = 'train';
+        publish(tr);
+        trainEvent('reverse', tr, { cause: 'train' });
+        return;
+      }
+      if (res.stop === 'train_wait') {
+        tr.wait = FOLLOW_WAIT_S; tr.waitKind = 'hold';
+        publish(tr);
+        return;
+      }
+      sx = board.keyX(res.key); sy = board.keyY(res.key);
       tr.wait = STATION_WAIT_S; tr.waitKind = 'station'; tr.stopAt = res.key;
-      emit({ type: 'arrive', train: sim.trains.indexOf(tr), x: board.keyX(res.key), y: board.keyY(res.key) });
+      tr.stopMeta = (res.grand || res.stopX !== sx || res.stopY !== sy)
+        ? { grand: !!res.grand, track: res.track, stopX: res.stopX, stopY: res.stopY }
+        : null;
+      ev = { type: 'arrive', train: sim.trains.indexOf(tr), x: sx, y: sy };
+      if (tr.stopMeta) {
+        ev.grand = tr.stopMeta.grand;
+        ev.track = tr.stopMeta.track;
+        ev.stopX = tr.stopMeta.stopX;
+        ev.stopY = tr.stopMeta.stopY;
+      }
+      emit(ev);
     }
 
     function endWait(tr) {
-      var kind = tr.waitKind, loc;
+      var kind = tr.waitKind, loc, ev;
       tr.wait = 0; tr.waitKind = null; tr.target = null;
       if (kind === 'end') { flip(tr, null); return; }
       if (kind !== 'station') { return; }
-      emit({ type: 'depart', train: sim.trains.indexOf(tr), x: board.keyX(tr.stopAt), y: board.keyY(tr.stopAt) });
-      tr.stopKey = tr.stopAt; tr.since = 0;
+      ev = { type: 'depart', train: sim.trains.indexOf(tr), x: board.keyX(tr.stopAt), y: board.keyY(tr.stopAt) };
+      if (tr.stopMeta) {
+        ev.grand = tr.stopMeta.grand;
+        ev.track = tr.stopMeta.track;
+        ev.stopX = tr.stopMeta.stopX;
+        ev.stopY = tr.stopMeta.stopY;
+      }
+      emit(ev);
+      tr.stopKey = tr.stopAt; tr.stopMeta = null; tr.since = 0;
       loc = locate(tr, leadPos(tr), tr.dir);
       if (deadAhead(tr, loc.i)) { flip(tr, 'station'); }
     }
@@ -501,7 +588,7 @@
     }
 
     function runTrain(tr, dt) {
-      var rem = dt, moved = false, guard = 0, target, acc, tRamp, tau, res, t;
+      var rem = dt, moved = false, guard = 0, target, acc, tRamp, tau, hit, res, t;
       if (isStroking() && !validSeg(tr.path[locate(tr, leadPos(tr), tr.dir).i])) { return false; }
       while (rem > EPS && guard++ < 200) {
         if (tr.wait > 0) {
@@ -519,6 +606,10 @@
         } else {
           acc = target > tr.v ? tr.rate : -tr.rate;
           tRamp = Math.abs(target - tr.v) / tr.rate;
+        }
+        if (target > EPS && !tr.turning) {
+          hit = trainAhead(tr);
+          if (hit) { arrive(tr, { stop: hit }); continue; }
         }
         tau = Math.min(rem, tRamp);
         res = moveLead(tr, tr.v * tau + acc * tau * tau / 2);
@@ -572,6 +663,73 @@
       return moved;
     };
 
+    function findSpawnCell(opt) {
+      var usedComps = {}, tier1 = null, tier2 = null, tier3 = null, i, tr, cid;
+      if (opt && isInt(opt.x) && isInt(opt.y) && board.get(opt.x, opt.y)) {
+        return { x: opt.x, y: opt.y };
+      }
+      for (i = 0; i < sim.trains.length; i++) {
+        tr = sim.trains[i];
+        if (!tr.on) { continue; }
+        cid = board.component(tr.x, tr.y);
+        if (cid >= 0) { usedComps[cid] = true; }
+      }
+      board.eachRaw(function (x, y) {
+        var far = true, k, other, d;
+        if (occupied(x, y)) { return; }
+        if (!tier3) { tier3 = { x: x, y: y }; }
+        for (k = 0; k < sim.trains.length; k++) {
+          other = sim.trains[k];
+          if (!other.on) { continue; }
+          d = Math.abs(other.x - x) + Math.abs(other.y - y);
+          if (d < 2) { far = false; break; }
+        }
+        if (far) {
+          if (!tier2) { tier2 = { x: x, y: y }; }
+          cid = board.component(x, y);
+          if (!tier1 && cid >= 0 && !usedComps[cid]) { tier1 = { x: x, y: y }; }
+        }
+      });
+      return tier1 || tier2 || tier3;
+    }
+
+    sim.addTrain = function (opts) {
+      var idx, cell, tr, st;
+      if (sim.trains.length >= MAX_TRAINS) { return -1; }
+      opts = opts || {};
+      cell = findSpawnCell(opts);
+      if (!cell) { return -1; }
+      idx = sim.trains.length;
+      tr = newTrain();
+      if (opts.style && STYLES.indexOf(opts.style) >= 0) {
+        st = opts.style;
+      } else if (opts.kind && KINDS.indexOf(opts.kind) >= 0) {
+        st = STYLE_BY_KIND[opts.kind];
+      } else {
+        st = STYLES[idx % STYLES.length];
+      }
+      tr.style = st;
+      tr.kind = KIND_BY_STYLE[st] || KINDS[0];
+      sim.trains.push(tr);
+      putTrain(tr, cell, opts.from);
+      if (opts.run === true) { sim.running = true; }
+      emit({ type: 'trainAdd', train: idx, x: cell.x, y: cell.y, style: tr.style, kind: tr.kind });
+      return idx;
+    };
+
+    sim.removeTrain = function (index) {
+      var target;
+      if (!sim.trains.length) { return false; }
+      target = (index === undefined || index === null) ? sim.trains.length - 1 : index;
+      if (!isInt(target) || target < 0 || target >= sim.trains.length) { return false; }
+      sim.trains.splice(target, 1);
+      if (!sim.trains.length) { sim.running = false; }
+      emit({ type: 'trainRemove', train: target, count: sim.trains.length });
+      return true;
+    };
+
+    sim.trainCount = function () { return sim.trains.length; };
+
     sim.pose = function (index) {
       var tr = trainAt(index), p;
       if (!tr || !tr.on) { return null; }
@@ -580,7 +738,8 @@
         x: p.x, y: p.y,
         angle: p.angle + (tr.dir < 0 ? Math.PI : 0),
         backward: tr.dir < 0,
-        state: trainState(tr)
+        state: trainState(tr),
+        style: tr.style || 'steam'
       };
     };
 
@@ -589,7 +748,7 @@
       if (!tr || !tr.on) { return []; }
       return VEHICLES.map(function (kind, j) {
         var q = Math.min(Math.max(carPos(tr, j), 0), pathLen(tr)), p = pointOn(tr, q);
-        return { x: p.x, y: p.y, angle: p.angle, kind: kind, shown: carShown(tr, j) };
+        return { x: p.x, y: p.y, angle: p.angle, kind: kind, shown: carShown(tr, j), style: tr.style || 'steam' };
       });
     };
 
@@ -622,6 +781,27 @@
       var tr = trainAt(index);
       if (!tr || KINDS.indexOf(kind) < 0) { return false; }
       tr.kind = kind;
+      tr.style = STYLE_BY_KIND[kind] || STYLES[0];
+      return true;
+    };
+
+    sim.setTrainStyle = function (style, trainIdx) {
+      var i, tr, mappedKind;
+      if (STYLES.indexOf(style) < 0 || !sim.trains.length) { return false; }
+      mappedKind = KIND_BY_STYLE[style];
+      if (trainIdx === undefined || trainIdx === null) {
+        for (i = 0; i < sim.trains.length; i++) {
+          sim.trains[i].style = style;
+          sim.trains[i].kind = mappedKind;
+        }
+        emit({ type: 'style', train: 0, all: true, style: style, kind: mappedKind });
+        return true;
+      }
+      if (!isInt(trainIdx) || trainIdx < 0 || trainIdx >= sim.trains.length) { return false; }
+      tr = sim.trains[trainIdx];
+      tr.style = style;
+      tr.kind = mappedKind;
+      emit({ type: 'style', train: trainIdx, style: style, kind: mappedKind });
       return true;
     };
 
@@ -662,10 +842,13 @@
     sim.dumpTrains = function () {
       return sim.trains.map(function (tr) {
         var c = tr.on || !tr.last ? { x: tr.x, y: tr.y } : shape.cellAt(tr.last.x, tr.last.y);
-        return {
+        var out = {
           k: tr.kind, x: c.x, y: c.y, from: tr.a, run: sim.running ? 1 : 0,
           sp: sim.speed >= (SPEEDS[0] + SPEEDS[1]) / 2 ? 1 : 0
         };
+        if (tr.style && tr.style !== 'steam') { out.style = tr.style; }
+        else if (tr.kind === 'fast') { out.style = 'express'; }
+        return out;
       });
     };
 
@@ -673,10 +856,17 @@
       var dropped = 0;
       if (!isArray(list)) { return 0; }
       list.forEach(function (t) {
-        var tr;
+        var tr, st;
         if (!t || sim.trains.length >= MAX_TRAINS || !board.get(t.x, t.y)) { dropped++; return; }
         tr = newTrain();
-        tr.kind = KINDS.indexOf(t.k) >= 0 ? t.k : KINDS[0];
+        if (t.style && STYLES.indexOf(t.style) >= 0) {
+          st = t.style;
+          tr.style = st;
+          tr.kind = KIND_BY_STYLE[st];
+        } else {
+          tr.kind = KINDS.indexOf(t.k) >= 0 ? t.k : KINDS[0];
+          tr.style = STYLE_BY_KIND[tr.kind] || STYLES[0];
+        }
         sim.trains.push(tr);
         putTrain(tr, { x: t.x, y: t.y }, t.from);
         if (t.run === 1) { sim.running = true; }
@@ -694,5 +884,5 @@
     return sim;
   }
 
-  return { create: create, SPEEDS: SPEEDS, KINDS: KINDS, SWITCH_STATES: SWITCH_STATES };
+  return { create: create, SPEEDS: SPEEDS, KINDS: KINDS, STYLES: STYLES, MAX_TRAINS: MAX_TRAINS, SWITCH_STATES: SWITCH_STATES };
 });

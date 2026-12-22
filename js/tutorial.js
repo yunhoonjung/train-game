@@ -40,7 +40,7 @@
     hole: null,
     ring: null,
     hand: null,
-    handSvg: null,
+    handImg: null,
     ghostHand: null,
     bubble: null,
     ico: null,
@@ -78,18 +78,8 @@
 
   function clayHandMarkup() {
     return (
-      '<svg class="tt-hand-svg" viewBox="0 0 64 64" width="56" height="56" aria-hidden="true">' +
-        '<defs>' +
-          '<linearGradient id="ttClaySkin" x1="0" y1="0" x2="0" y2="1">' +
-            '<stop offset="0%" stop-color="#FFF5E6"/>' +
-            '<stop offset="65%" stop-color="#FFE0BF"/>' +
-            '<stop offset="100%" stop-color="#F5BE94"/>' +
-          '</linearGradient>' +
-        '</defs>' +
-        '<circle class="tt-tap-ring" cx="24" cy="14" r="10" fill="none" stroke="#FFD166" stroke-width="3.2"/>' +
-        '<path d="M24 11 C27.8 11 30 13.4 30 17 V29 C32.8 27.6 36.2 28.5 37.5 31 C40.2 29.8 43.4 31 44.5 33.8 C47.2 33.2 50 35.2 50 38.6 V45 C50 53.5 43.4 59 34.8 59 H30 C22.5 59 17 53.6 15.8 46.2 L13.4 35.5 C12.8 32.4 15.2 29.8 18 30.8 V17 C18 13.4 20.4 11 24 11 Z" fill="url(#ttClaySkin)" stroke="#B67A52" stroke-width="2.4" stroke-linejoin="round"/>' +
-        '<ellipse cx="22.8" cy="18" rx="2.4" ry="4" fill="rgba(255,255,255,0.72)"/>' +
-      '</svg>'
+      '<span class="tt-tap-ring" aria-hidden="true"></span>' +
+      '<img class="tt-hand-img" src="./assets/ico-hand.png" alt="" aria-hidden="true">'
     );
   }
 
@@ -168,7 +158,7 @@
     dom.hole = doc.getElementById('tt-mask-hole');
     dom.ring = doc.getElementById('tt-ring');
     dom.hand = doc.getElementById('tt-hand');
-    dom.handSvg = dom.hand ? dom.hand.querySelector('.tt-hand-svg') : null;
+    dom.handImg = dom.hand ? dom.hand.querySelector('.tt-hand-img') : null;
     dom.ghostHand = doc.getElementById('tt-ghost-hand');
     dom.bubble = doc.getElementById('tt-bubble');
     dom.ico = doc.getElementById('tt-ico');
@@ -426,10 +416,10 @@
     dom.layer.classList.remove('tt-mode-drag');
     dom.layer.classList.add(step.mode === 'drag' ? 'tt-mode-drag' : 'tt-mode-tap');
 
-    if (dom.handSvg) {
-      for (i = 0; i < 4; i++) { dom.handSvg.classList.remove('tt-drag-' + i); }
+    if (dom.handImg) {
+      for (i = 0; i < 4; i++) { dom.handImg.classList.remove('tt-drag-' + i); }
       if (step.mode === 'drag' && rect.dragDir !== undefined) {
-        dom.handSvg.classList.add('tt-drag-' + (rect.dragDir & 3));
+        dom.handImg.classList.add('tt-drag-' + (rect.dragDir & 3));
       }
     }
 

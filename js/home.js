@@ -230,9 +230,9 @@
     make('div', 'hm-title-scrim', el);
     t.sign = make('div', 'hm-sign', el);
 
-    t.play = heroButton(el, 'hm-play hm-green hm-pulse', './assets/ico-rail.png', ICONS.play, '바로 놀기', '놀기', onPlay);
+    t.play = heroButton(el, 'hm-play hm-green hm-pulse', './assets/train-engine.png', ICONS.play, '바로 놀기', '놀기', onPlay);
     t.missions = heroButton(el, 'hm-missions hm-round', './assets/ico-school.png', ICONS.flag, '기차 학교', '미션', function () { emit({ kind: 'missions' }); });
-    t.shelf = heroButton(el, 'hm-shelf-btn hm-orange', './assets/ico-deco.png', ICONS.shelf, '내 작품', '보관함', function () { openShelf(false, null); });
+    t.shelf = heroButton(el, 'hm-shelf-btn hm-orange', './assets/ico-grid.png', ICONS.shelf, '내 작품', '보관함', function () { openShelf(false, null); });
 
     t.bottomPill = make('div', 'hm-bottom-pill', el);
     t.nameBox = make('div', 'hm-name', t.bottomPill);
@@ -410,7 +410,7 @@
       s.el.className += ' hm-empty';
       s.el.insertAdjacentHTML('beforeend', ICONS.plus);
       bindTap(s.el, function () { if (!sh.pick) { openNewBoard(n, 'shelf', false); } });
-      if (sh.undo && sh.undo.n === n) { s.aux = button(s.el, 'hm-round hm-orange', ICONS.undo, '되돌리기', undoRemove); }
+      if (sh.undo && sh.undo.n === n) { s.aux = button(s.el, 'hm-round hm-orange', '<img class="hm-btn-ic" src="./assets/ico-undo.png" alt="">', '되돌리기', undoRemove); }
     } else {
       s.el.className += ' hm-dead';
       s.el.insertAdjacentHTML('beforeend', info.state === 'newer' ? ICONS.lock : ICONS.broken);

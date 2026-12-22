@@ -23,7 +23,7 @@
   var PREFIX = 'tg.';
   var MAX_SIDE = 256;              // 판 한 변의 한도(칸)
   var PIECE_KINDS = 12;            // 조각 종류 번호 0~11 (뒤에만 늘린다)
-  var MAX_TRAINS = 3;
+  var MAX_TRAINS = 4;
   var NAME_MAX = 20;               // 아이 이름 최대 글자 수
   var TRACK_QUIET_MS = 1500;       // 선로가 바뀐 뒤 조용해지면 저장
   var TRACK_MAX_MS = 5000;         // 계속 바뀌어도 이 간격마다 저장
@@ -124,11 +124,13 @@
   function splitStations(arr, w, h, counter) {
     var st = [], q = [], c = [], byPos = {};
     (Array.isArray(arr) ? arr : []).forEach(function (s) {
-      var ql, cv;
+      var ql, cv, so;
       if (!stationOk(s, w, h)) { counter.n++; return; }
       ql = Array.isArray(s.q) ? s.q.filter(isObj) : [];
       cv = isInt(s.c) && s.c >= 0 ? s.c : 0;
-      st.push({ x: s.x, y: s.y, i: s.i, n: typeof s.n === 'string' ? s.n : '' });
+      so = { x: s.x, y: s.y, i: s.i, n: typeof s.n === 'string' ? s.n : '' };
+      if (s.t === 'grandStation' || s.grand === true) { so.t = 'grandStation'; so.grand = true; }
+      st.push(so);
       q.push(ql);
       c.push(cv);
       byPos[s.x + ',' + s.y] = { q: copyJson(ql), c: cv };

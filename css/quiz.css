@@ -36,7 +36,8 @@
 @media (max-width: 480px) and (min-height: 521px) {
   .tq-panel { font-size: 2.5vw; padding: 8px 10px 10px; border-radius: 24px; }
   .tq-card .tq-expr { font-size: 2.0em; }
-  .tq-card .tq-gain svg { width: 1.5em; height: 1.5em; }
+  .tq-card .tq-gain svg,
+  .tq-card .tq-gain img.tq-gain-ico { width: 1.5em; height: 1.5em; }
 }
 
 .tq-bar {
@@ -73,7 +74,8 @@
   border-color: rgba(255, 255, 255, 0.9);
   box-shadow: 0 5px 14px rgba(229, 83, 75, 0.28), 0 2px 0 #c0392b;
 }
-.tq-btn svg { width: 100%; height: 100%; }
+.tq-btn img,
+.tq-btn svg { width: 100%; height: 100%; object-fit: contain; display: block; }
 .tq-pressed { -webkit-transform: scale(.93); transform: scale(.93); }
 
 /* 상단 보급상자 게이지 */
@@ -152,7 +154,8 @@
   background: #fff3cc; border: .06em dashed #e0a642; color: #b46900;
 }
 .tq-gain { display: flex; flex-wrap: wrap; justify-content: center; max-width: 100%; }
-.tq-gain svg { width: 1.75em; height: 1.75em; margin: .05em; }
+.tq-gain svg,
+.tq-gain img.tq-gain-ico { width: 1.75em; height: 1.75em; margin: .05em; object-fit: contain; display: block; }
 .tq-plus { font-size: 1.85em; font-weight: 900; color: #289e56; line-height: 1; }
 
 /* 문제 화면 */
@@ -250,12 +253,12 @@
 
 /* 정답 축하 연출 */
 .tq-fx { position: absolute; left: 0; top: 0; right: 0; bottom: 0; pointer-events: none; overflow: hidden; }
-.tq-fx svg.tq-fx-tok {
-  position: absolute; bottom: 26%; width: 2.4em; height: 2.4em; margin-left: -1.2em; opacity: 0;
+.tq-fx .tq-fx-tok {
+  position: absolute; bottom: 26%; width: 2.4em; height: 2.4em; margin-left: -1.2em; opacity: 0; object-fit: contain;
   -webkit-animation: tq-charge .85s cubic-bezier(.2, .9, .3, 1) both; animation: tq-charge .85s cubic-bezier(.2, .9, .3, 1) both;
 }
-.tq-fx svg.tq-fx-spk {
-  position: absolute; top: 18%; width: 2.0em; height: 2.0em; margin-left: -1.0em; opacity: 0;
+.tq-fx .tq-fx-spk {
+  position: absolute; top: 18%; width: 2.0em; height: 2.0em; margin-left: -1.0em; opacity: 0; object-fit: contain;
   -webkit-animation: tq-spark .7s ease-out both; animation: tq-spark .7s ease-out both;
 }
 @-webkit-keyframes tq-charge {
@@ -293,7 +296,9 @@
   -webkit-transition: left .3s, top .3s; transition: left .3s, top .3s;
 }
 .tq-finger.tq-on { display: block; }
-.tq-finger svg { width: 100%; height: 100%; }
+.tq-finger img,
+.tq-finger svg { width: 100%; height: 100%; object-fit: contain; display: block; }
+.tq-finger.tq-tap img,
 .tq-finger.tq-tap svg { -webkit-animation: tq-tap .5s 2; animation: tq-tap .5s 2; }
 @-webkit-keyframes tq-tap { 50% { -webkit-transform: scale(.8) translateY(6px); } }
 @keyframes tq-tap { 50% { transform: scale(.8) translateY(6px); } }

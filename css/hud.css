@@ -316,9 +316,23 @@ html[data-profile="phone-portrait"] .hud-dock-row2 {
 html[data-profile="phone-portrait"] .hud-dock-row2 { margin-top: 6px; }
 html[data-profile="phone-portrait"] .hud-dock-row1:not(.hud-row-empty) ~ .hud-dock-row2 { margin-top: 6px; }
 html[data-profile="phone-portrait"] .hud-dock-row1.hud-row-empty + .hud-dock-row2 { margin-top: 0; }
-html[data-profile="phone-portrait"] .hud-dock .hud-b { width: 46px; height: 46px; margin: 0 5px; flex: none; }
+html[data-profile="phone-portrait"] .hud-dock .hud-b { width: 44px; height: 44px; margin: 0 4px; flex: none; }
 html[data-profile="phone-portrait"] .hud-dock .hud-flex1 { flex: 1; width: auto; max-width: 180px; }
-html[data-profile="phone-portrait"] .hud-dock .hud-go { width: 50px; height: 50px; min-height: 46px; flex: none; margin-left: 10px; }
+html[data-profile="phone-portrait"] .hud-dock .hud-go { width: 48px; height: 48px; min-height: 44px; flex: none; margin-left: 8px; }
+
+/* ---- 기차 수 배지 & 팝오버 카운터 ---- */
+.hud-train-badge {
+  position: absolute; left: 2px; bottom: 2px; min-width: 16px; height: 16px; padding: 0 4px;
+  border-radius: 999px; background: #28b463; border: 1.5px solid #fff; box-sizing: border-box;
+  color: #fff; font: 900 10px/13px var(--font-ui); text-align: center; pointer-events: none; z-index: 3;
+  box-shadow: 0 2px 5px rgba(40, 180, 99, 0.35);
+}
+.hud-train-cnt {
+  min-width: 46px; height: 34px; padding: 0 10px; margin: 0 4px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.90); border: 1.5px solid rgba(214, 198, 174, 0.65);
+  box-sizing: border-box; color: #443422; font: 900 15px/31px var(--font-ui); text-align: center;
+  pointer-events: none;
+}
 
 /* ---- 팝오버 (.hud-pop): 크림 유리 말풍선 ---- */
 .hud-pop {
@@ -352,7 +366,8 @@ html[data-profile="phone-portrait"] .hud-dock .hud-go { width: 50px; height: 50p
   position: absolute; right: 2px; top: 38px; width: 48px; height: 48px;
   pointer-events: none; z-index: 45; opacity: 0;
 }
-.hud-finger svg { display: block; width: 100%; height: 100%; }
+.hud-finger img,
+.hud-finger svg { display: block; width: 100%; height: 100%; object-fit: contain; }
 .hud-tap2 { -webkit-animation: hudTap 1600ms ease-in-out 2; animation: hudTap 1600ms ease-in-out 2; }
 @-webkit-keyframes hudTap { 0% { opacity: 0; -webkit-transform: translate(12px,20px); } 15% { opacity: 1; -webkit-transform: translate(0,5px); } 30% { -webkit-transform: translate(0,0); } 45% { -webkit-transform: translate(0,7px); } 60% { -webkit-transform: translate(0,0); } 75% { opacity: 1; -webkit-transform: translate(0,5px); } 100% { opacity: 0; -webkit-transform: translate(12px,20px); } }
 @keyframes hudTap { 0% { opacity: 0; transform: translate(12px,20px); } 15% { opacity: 1; transform: translate(0,5px); } 30% { transform: translate(0,0); } 45% { transform: translate(0,7px); } 60% { transform: translate(0,0); } 75% { opacity: 1; transform: translate(0,5px); } 100% { opacity: 0; transform: translate(12px,20px); } }

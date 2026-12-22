@@ -101,7 +101,9 @@
     rail: { sound: null, noSquish: true, retrigger: true,
       tap: [[{ fx: 'pop', ms: 220 }, { fx: 'spark', img: 'star', n: 6, ms: 520 }]] },
     mu: { sound: null, noSquish: true, retrigger: true,
-      tap: [[{ fx: 'pulse', ms: 260 }, { fx: 'note', img: 'note', n: 3, ms: 850 }]] }
+      tap: [[{ fx: 'pulse', ms: 260 }, { fx: 'note', img: 'note', n: 3, ms: 850 }]] },
+    delivered: { sound: 'quizOk', noSquish: true, retrigger: true,
+      tap: [[{ fx: 'spark', img: 'star', n: 6, ms: 700 }, { fx: 'puff', img: 'heart-smoke', n: 4, ms: 900 }]] }
   };
 
   // ---- 상태 ----

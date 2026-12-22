@@ -44,8 +44,8 @@
   var SW_POLY_N = 12;           // 분기 레일 한 길을 나누는 구간 수
   var RAIL_OFFSET = 0.16;       // 레일 중심선에서 옆으로(칸)
   var TAU = Math.PI * 2;
-  var TYPE_NAMES = ['straight', 'curve', 'station', 'tunnel', 'cross', null, null, null, 'mu'];   // 저장 번호 순서(logic.js PIECES와 같다). 5~7은 옛 Y분기라 그리지 않는다
-  var TYPE_LINKS = { straight: [[1, 3]], curve: [[0, 1]], station: [[1, 3]], tunnel: [[1, 3]], cross: [[1, 3], [0, 2]], mu: [[1, 3]] };
+  var TYPE_NAMES = ['straight', 'curve', 'station', 'tunnel', 'cross', null, null, null, 'mu', 'grandStation'];   // 저장 번호 순서(logic.js PIECES와 같다). 5~7은 옛 Y분기라 그리지 않는다
+  var TYPE_LINKS = { straight: [[1, 3]], curve: [[0, 1]], station: [[1, 3]], tunnel: [[1, 3]], cross: [[1, 3], [0, 2]], mu: [[1, 3]], grandStation: [[1, 3]] };
 
   // ---- 상태(캐시) ----
   var canvas = null, ctx = null, viewW = 0, viewH = 0, dpr = 1;
@@ -54,9 +54,14 @@
   var sprites = {};
   var readyHooked = false, onReadyCb = null, lastScene = null, lastView = null;
   var smokePool = [], smokeIdx = 0, smokeLastEmit = [], smokeGame = null;
+  var tunnelState = [], tunnelBeams = [], tunnelBeamCount = 0;
   var iPool;
   for (iPool = 0; iPool < SMOKE_CAP; iPool++) {
     smokePool.push({ active: false, x: 0, y: 0, vx: 0, vy: 0, t0: 0, ms: SMOKE_MS, r0: 0.06, kind: 'steam' });
+  }
+  for (iPool = 0; iPool < 4; iPool++) {
+    tunnelState.push({ active: false, tx: 0, ty: 0, bx: 1, by: 0 });
+    tunnelBeams.push({ x: 0, y: 0, bx: 1, by: 0, intensity: 0 });
   }
   function TS() { return root.TrainSprites || null; }
   function hookSprites() {
@@ -470,9 +475,15 @@
     c.strokeStyle = '#4a4f57'; c.lineWidth = 2 * k; c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx, cy - 4 * k); c.moveTo(cx, cy); c.lineTo(cx + 3 * k, cy + 1 * k); c.stroke();
   }
   function paintStations(c, L, items) {
-    var i, it, C = L.C;
+    var i, it, C = L.C, ts = TS();
     for (i = 0; i < items.length; i++) {
-      it = items[i]; if (it.t !== 'station') { continue; }
+      it = items[i]; if (it.t !== 'station' && it.t !== 'grandStation') { continue; }
+      if (ts && ts.drawObject) {
+        objOpt.colorIndex = it.i || 0; objOpt.sway = 0; objOpt.phase = 0; objOpt.rot = it.r || 0;
+        objOpt.themeIdx = it.i != null ? (it.i % 4) : null;
+        ts.drawObject(c, it.t, L.ox + it.x * C, L.oy + it.y * C, C, objOpt);
+        continue;
+      }
       c.save(); c.translate(L.ox + (it.x + 0.5) * C, L.oy + (it.y + 0.5) * C);
       if (isVertical(it)) { c.transform(0, 1, 1, 0, 0, 0); }
       paintStationLocal(c, C); c.restore();
@@ -562,10 +573,11 @@
     circle(c, -12.5, -8.5, 2.2, '#ffffff'); circle(c, 11.5, -8.5, 2.2, '#ffffff');
     circle(c, -12, 7, 3, 'rgba(0,0,0,0.18)'); circle(c, 12, 7, 3, 'rgba(0,0,0,0.18)');
   }
-  var carOpt = { colorIndex: undefined, bounce: 0, wheelPhase: 0 };
-  var defaultCarOpt = { colorIndex: undefined, bounce: 0, wheelPhase: 0 };
-  var objOpt = { colorIndex: 0, sway: 0, phase: 0, rot: 0 };
+  var carOpt = { colorIndex: undefined, style: 'steam', bounce: 0, wheelPhase: 0 };
+  var defaultCarOpt = { colorIndex: undefined, style: 'steam', bounce: 0, wheelPhase: 0 };
+  var objOpt = { colorIndex: 0, sway: 0, phase: 0, rot: 0, themeIdx: null };
   var trackOpt = { noteIndex: 0, pulse: 0, switchState: 0, alpha: 1 };
+  var riderOpt = { destThemeIdx: null, phase: 0, lift: 0, scale: 1 };
 
   /* 차량 한 량. (x, y)는 중심 px, angle 라디안, z는 칸 크기 px. 그림자는 화면 기준 오른쪽 아래. */
   function drawVehicle(c, kind, x, y, angle, z, opt) {
@@ -603,7 +615,23 @@
   function resetSmoke() {
     var i;
     for (i = 0; i < SMOKE_CAP; i++) { smokePool[i].active = false; }
+    for (i = 0; i < tunnelState.length; i++) { tunnelState[i].active = false; }
+    tunnelBeamCount = 0;
     smokeLastEmit.length = 0;
+  }
+  function emitTunnelBurst(wx, wy, bx, by, tMs) {
+    var k, pf, spread;
+    for (k = 0; k < 4; k++) {
+      pf = smokePool[smokeIdx]; smokeIdx = (smokeIdx + 1) % SMOKE_CAP;
+      spread = (k - 1.5) * 0.22;
+      pf.active = true;
+      pf.x = wx + bx * 0.04; pf.y = wy + by * 0.04;
+      pf.vx = bx * (0.38 + k * 0.08) - by * spread;
+      pf.vy = by * (0.38 + k * 0.08) + bx * spread - 0.30;
+      pf.t0 = tMs; pf.ms = SMOKE_MS * 0.9;
+      pf.r0 = 0.075 + (k % 2) * 0.025;
+      pf.kind = 'steam';
+    }
   }
   function emitSmoke(t, kind, car, tMs) {
     var gap = kind === 'steam' ? SMOKE_STEAM_MS : SMOKE_DIESEL_MS, last = smokeLastEmit[t] || -1e9, pf, fx, fy;
@@ -659,11 +687,12 @@
   /* ---------- 정적 층 한 번 그리기 ---------- */
   function drawStaticTrackCell(c, it, L, ts) {
     var C = L.C, px = L.ox + it.x * C, py = L.oy + it.y * C;
+    if (it.t === 'grandStation') { return; }
     var trType = it.t === 'mu' ? 'straight' : (it.t === 'station' ? 'straight' : it.t);
     trackOpt.noteIndex = 0; trackOpt.pulse = 0; trackOpt.switchState = 0; trackOpt.alpha = 1;
     ts.drawTrack(c, trType, it.r || 0, px, py, C, trackOpt);
     if (it.t === 'tunnel' && ts.drawObject) {
-      objOpt.colorIndex = 0; objOpt.sway = 0; objOpt.phase = 0; objOpt.rot = it.r || 0;
+      objOpt.colorIndex = 0; objOpt.sway = 0; objOpt.phase = 0; objOpt.rot = it.r || 0; objOpt.themeIdx = null;
       ts.drawObject(c, 'tunnelBase', px, py, C, objOpt);
     }
   }
@@ -822,21 +851,23 @@
       if (xf) { c.restore(); }
     }
   }
-  function drawDynamicObjects(c, src, view, z, tMs) {
-    var vis = view.visible(), x, y, x0, x1, y0, y1, it, s, px, py, xf, ts = TS();
-    x0 = Math.max(0, Math.floor(vis.x0) - 1); x1 = Math.min(src.cols - 1, Math.ceil(vis.x1) + 1);
-    y0 = Math.max(0, Math.floor(vis.y0) - 1); y1 = Math.min(src.rows - 1, Math.ceil(vis.y1) + 1);
+  function drawDynamicObjects(c, game, src, view, z, tMs) {
+    var vis = view.visible(), x, y, x0, x1, y0, y1, it, s, px, py, xf, ts = TS(), th;
+    x0 = Math.max(0, Math.floor(vis.x0) - 2); x1 = Math.min(src.cols - 1, Math.ceil(vis.x1) + 2);
+    y0 = Math.max(0, Math.floor(vis.y0) - 2); y1 = Math.min(src.rows - 1, Math.ceil(vis.y1) + 2);
     for (y = y0; y <= y1; y++) {
       for (x = x0; x <= x1; x++) {
         it = src.at(x, y);
         if (it) {
-          if (it.t !== 'station') { continue; }
+          if (it.t !== 'station' && it.t !== 'grandStation') { continue; }
           s = view.toScreen(x + 0.5, y + 0.5); px = s.x; py = s.y;
           xf = xfRef ? findXform('st' + x + ',' + y) : null;
           if (xf) { c.save(); applyXform(c, xf, px, py, z); }
           if (ts && ts.drawObject) {
+            th = (game && game.stationTheme) ? game.stationTheme(x, y) : (it.i != null ? (it.i % 4) : -1);
             objOpt.colorIndex = it.i || 0; objOpt.sway = 0; objOpt.phase = 0; objOpt.rot = it.r || 0;
-            ts.drawObject(c, 'station', px - z * 0.5, py - z * 0.5, z, objOpt);
+            objOpt.themeIdx = th >= 0 ? th : null;
+            ts.drawObject(c, it.t, px - z * 0.5, py - z * 0.5, z, objOpt);
           } else {
             c.save(); c.translate(px, py);
             if (isVertical(it)) { c.transform(0, 1, 1, 0, 0, 0); }
@@ -845,6 +876,7 @@
           if (xf) { c.restore(); }
         } else {
           s = view.toScreen(x + 0.5, y + 0.5); px = s.x; py = s.y;
+          objOpt.themeIdx = null;
           drawDynamicDecorCell(c, src, x, y, px, py, z, tMs, ts, xfRef ? findXform('d' + x + ',' + y) : null);
         }
       }
@@ -1117,9 +1149,28 @@
     return need;
   }
 
-  function drawTrains(c, scene, view, z, tMs) {
+  var tunnelHit = { it: null, d: 0 };
+  function tunnelNearCar(src, x, y) {
+    var fx = Math.floor(x), fy = Math.floor(y), it = src.at(fx, fy), dx, dy, k, dirs = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]];
+    for (k = 0; k < dirs.length; k++) {
+      it = src.at(fx + dirs[k][0], fy + dirs[k][1]);
+      if (!it || it.t !== 'tunnel') { continue; }
+      dx = Math.abs(x - (it.x + 0.5));
+      dy = Math.abs(y - (it.y + 0.5));
+      if ((it.r || 0) % 2 === 0) {
+        if (dx < 0.62 && dy < 0.35) { tunnelHit.it = it; tunnelHit.d = dx; return tunnelHit; }
+      } else {
+        if (dy < 0.62 && dx < 0.35) { tunnelHit.it = it; tunnelHit.d = dy; return tunnelHit; }
+      }
+    }
+    return null;
+  }
+
+  function drawTrains(c, scene, src, view, z, tMs) {
     var trains = posesOf(scene), t, i, car, s, xf, tr, trState, p0, moving, kind, bPh, bounce, sy, ts = TS();
+    var tn, dark, tn0, bx, by, stRec, bm;
     if (smokeGame !== scene.game) { resetSmoke(); smokeGame = scene.game; }
+    tunnelBeamCount = 0;
     for (t = 0; t < trains.length; t++) {
       tr = trains[t];
       trState = tr.state || (scene.game && scene.game.pose ? ((p0 = scene.game.pose(t)) ? p0.state : 'idle') : 'idle');
@@ -1130,16 +1181,21 @@
         kind = i === 0 ? tr.kind : CAR_KINDS[i - 1] || 'car1';
         bPh = moving ? (tMs * 0.014 + i * 0.9 + t * 1.7) : 0;
         bounce = moving ? Math.abs(Math.sin(bPh)) : 0;
+        tn = tunnelNearCar(src, car.x, car.y);
+        dark = tn ? Math.max(0, Math.min(1, (0.58 - tn.d) / 0.28)) : 0;
         if (ts && ts.drawTrainCar) {
           c.save();
+          if (dark > 0.01) { c.globalAlpha *= (1 - 0.68 * dark); }
           if (xf) { applyXform(c, xf, s.x, s.y, z); }
           carOpt.colorIndex = i === 0 ? undefined : (i - 1);
+          carOpt.style = car.style || tr.style || 'steam';
           carOpt.bounce = bounce;
           carOpt.wheelPhase = moving ? ((tMs * 0.01) % TAU) : 0;
           drawVehicle(c, kind, s.x, s.y, car.angle, z, carOpt);
           c.restore();
         } else {
           c.save();
+          if (dark > 0.01) { c.globalAlpha *= (1 - 0.68 * dark); }
           if (xf) { applyXform(c, xf, s.x, s.y, z); }
           if (moving) {
             sy = 1 + Math.sin(bPh) * 0.04;
@@ -1150,6 +1206,25 @@
         }
       }
       car = tr.cars[0];
+      if (car && t < tunnelState.length) {
+        tn0 = tunnelNearCar(src, car.x, car.y);
+        stRec = tunnelState[t];
+        if (tn0 && tn0.d < 0.56) {
+          if ((tn0.it.r || 0) % 2 === 0) { bx = Math.cos(car.angle) >= 0 ? 1 : -1; by = 0; }
+          else { bx = 0; by = Math.sin(car.angle) >= 0 ? 1 : -1; }
+          stRec.active = true; stRec.tx = tn0.it.x; stRec.ty = tn0.it.y; stRec.bx = bx; stRec.by = by;
+          if (tunnelBeamCount < tunnelBeams.length) {
+            bm = tunnelBeams[tunnelBeamCount++];
+            bm.x = tn0.it.x + 0.5 + bx * 0.44;
+            bm.y = tn0.it.y + 0.5 + by * 0.44;
+            bm.bx = bx; bm.by = by;
+            bm.intensity = Math.max(0.45, Math.min(1, 1.15 - tn0.d));
+          }
+        } else if (stRec.active) {
+          emitTunnelBurst(stRec.tx + 0.5 + stRec.bx * 0.46, stRec.ty + 0.5 + stRec.by * 0.46, stRec.bx, stRec.by, tMs);
+          stRec.active = false;
+        }
+      }
       if (car && moving) {
         if (tr.kind === 'fast') {
           s = view.toScreen(car.x, car.y);
@@ -1160,6 +1235,31 @@
       }
     }
     return drawSmokePool(c, view, z, tMs);
+  }
+
+  function drawTunnelBeams(c, view, z) {
+    var i, bm, s, sx, sy, len = 1.15 * z, spread = 0.40 * z, ex, ey, px, py;
+    for (i = 0; i < tunnelBeamCount; i++) {
+      bm = tunnelBeams[i];
+      s = view.toScreen(bm.x, bm.y); sx = s.x; sy = s.y;
+      if (sx < -z * 2 || sy < -z * 2 || sx > viewW + z * 2 || sy > viewH + z * 2) { continue; }
+      ex = sx + bm.bx * len; ey = sy + bm.by * len;
+      px = -bm.by; py = bm.bx;
+      c.save();
+      c.beginPath();
+      c.moveTo(sx + px * z * 0.11, sy + py * z * 0.11);
+      c.lineTo(ex + px * spread, ey + py * spread);
+      c.lineTo(ex - px * spread, ey - py * spread);
+      c.lineTo(sx - px * z * 0.11, sy - py * z * 0.11);
+      c.closePath();
+      c.fillStyle = lin(c, sx, sy, ex, ey, [
+        [0, 'rgba(255, 240, 145, ' + (0.56 * bm.intensity).toFixed(3) + ')'],
+        [0.45, 'rgba(255, 232, 115, ' + (0.28 * bm.intensity).toFixed(3) + ')'],
+        [1, 'rgba(255, 232, 115, 0)']
+      ]);
+      c.fill();
+      c.restore();
+    }
   }
   /* ---------- 음악 선로: 무지개 7음 실로폰 건반. 칸 (x+y)%7 순서대로 색이 다르다 ---------- */
   var NOTE_COLORS = ['#E53935', '#FB8C00', '#FDD835', '#43A047', '#29B6F6', '#3949AB', '#8E24AA'];
@@ -1297,14 +1397,31 @@
   function drawRider(c, r, x, y, h, lift, arm) {
     if (r.kind === 'c') { drawBox(c, x, y, h, r.look); } else { drawPerson(c, x, y, h, r.look, lift, arm); }
   }
-  function drawWaiting(c, list, sx, sy, z, tMs) {
-    var i, r, n = 0, m = 0, h = z * PERSON_H, x, hop;
+  function drawWaiting(c, list, sx, sy, z, tMs, isGrand) {
+    var i, r, n = 0, m = 0, h = z * PERSON_H, x, yOff = (isGrand ? 0.16 : WAIT_Y) * z, hop, ts = TS();
+    if (ts && ts.drawRider) {
+      for (i = 0; i < list.length; i++) {
+        r = list[i];
+        if (r.kind === 'c') {
+          x = sx + ((isGrand ? 0.42 : BOX_DX) + m++ * 0.28) * z;
+          riderOpt.lift = 0;
+        } else {
+          x = sx + ((isGrand ? -0.58 : -BOX_DX) + n++ * (isGrand ? 0.30 : WAIT_DX)) * z;
+          riderOpt.lift = r.cheer ? Math.abs(Math.sin(tMs / 160)) * 0.08 * z : 0;
+        }
+        riderOpt.destThemeIdx = (r.destThemeIdx != null && r.destThemeIdx >= 0) ? r.destThemeIdx : null;
+        riderOpt.phase = r.cheer ? (tMs * 0.012) : (r.wave ? (tMs * 0.006) : (tMs * 0.003 + i));
+        riderOpt.scale = 1;
+        ts.drawRider(c, r.role || (r.kind === 'c' ? 'luggage' : 'bunny'), x, sy + yOff, z, riderOpt);
+      }
+      return;
+    }
     for (i = 0; i < list.length; i++) {
       r = list[i];
-      if (r.kind === 'c') { drawBox(c, sx + (BOX_DX + m++ * 0.2) * z, sy + WAIT_Y * z, h, r.look); continue; }
+      if (r.kind === 'c') { drawBox(c, sx + (BOX_DX + m++ * 0.2) * z, sy + yOff, h, r.look); continue; }
       x = sx + (-BOX_DX + n++ * WAIT_DX) * z;
       hop = r.cheer ? Math.abs(Math.sin(tMs / 160)) * 0.08 * z : 0;
-      drawPerson(c, x, sy + WAIT_Y * z, h, r.look, hop, r.wave || r.cheer);
+      drawPerson(c, x, sy + yOff, h, r.look, hop, r.wave || r.cheer);
     }
   }
   function drawLeaving(c, list, sx, sy, z) {
@@ -1343,13 +1460,14 @@
     }
   }
   function drawRiders(c, scene, view, z, tMs) {
-    var rd = scene.riders, sts, i, st, s, list;
+    var rd = scene.riders, sts, i, st, s, list, isGrand;
     if (!rd || z < RIDER_MIN_Z) { return; }
     sts = stationList(scene.game);
     for (i = 0; i < sts.length; i++) {
       st = sts[i]; s = view.toScreen(st.x + 0.5, st.y + 0.5);
-      if (s.x < -z || s.y < -z || s.x > viewW + z || s.y > viewH + z) { continue; }
-      list = rd.waiting(st.x, st.y); if (list.length) { drawWaiting(c, list, s.x, s.y, z, tMs); }
+      if (s.x < -z * 2 || s.y < -z * 2 || s.x > viewW + z * 2 || s.y > viewH + z * 2) { continue; }
+      isGrand = !!(st.grand || st.t === 'grandStation');
+      list = rd.waiting(st.x, st.y); if (list.length) { drawWaiting(c, list, s.x, s.y, z, tMs, isGrand); }
       list = rd.leaving(st.x, st.y); if (list.length) { drawLeaving(c, list, s.x, s.y, z); }
     }
     list = rd.floating(); if (list.length) { drawFloating(c, list, view, z); }
@@ -1506,12 +1624,13 @@
     drawNotes(ctx, src, view, cam[2], scene.fx);
     anim = drawSwitches(ctx, scene.game, src, view, cam[2], tMs);
     drawTrackPops(ctx, src, view, cam[2]);
-    drawDynamicObjects(ctx, src, view, cam[2], tMs);
+    drawDynamicObjects(ctx, scene.game, src, view, cam[2], tMs);
     // L2: 기차, 증기 연기 풀, 손님/화물
-    smokeAlive = drawTrains(ctx, scene, view, cam[2], tMs);
+    smokeAlive = drawTrains(ctx, scene, src, view, cam[2], tMs);
     drawRiders(ctx, scene, view, cam[2], tMs);
-    // L3: 터널 상단 아치
+    // L3: 터널 상단 아치 + 출구 전조등 빔 예고
     drawTunnels(ctx, src, view, cam[2]);
+    drawTunnelBeams(ctx, view, cam[2]);
     // L4: 자석 고리, 끌어잇기 프리뷰, 효과 파티클, 말풍선, 막힘/대기 표정
     if (scene.showOpenEnds) { drawOpenEnds(ctx, scene.game, view, cam[2], scene.endDrag); }
     if (scene.endDrag) { drawEndPreview(ctx, scene.endDrag, view, cam[2], tMs); }
