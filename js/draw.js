@@ -1963,7 +1963,7 @@
     }
   }
 
-  function drawSelectedStruct(c, game, st, view, z, tMs) {
+  function drawSelectedStruct(c, game, st, view, z, tMs, bad) {
     var box, p0, p1, pad, pulse, x0, y0, w, h, radC;
     if (!st) { return; }
     box = calcFootprintBox(game, st.x, st.y, st.t, st.r);
@@ -1976,13 +1976,13 @@
     radC = Math.max(10, z * 0.22);
     c.save();
     rr(c, x0 - pad, y0 - pad, w + pad * 2, h + pad * 2, radC);
-    c.fillStyle = 'rgba(255, 245, 190, ' + (0.14 + 0.10 * pulse).toFixed(3) + ')';
+    c.fillStyle = (bad ? 'rgba(255, 120, 110, ' : 'rgba(255, 245, 190, ') + (0.14 + 0.10 * pulse).toFixed(3) + ')';
     c.fill();
-    c.strokeStyle = 'rgba(255, 193, 7, ' + (0.42 + 0.22 * pulse).toFixed(3) + ')';
+    c.strokeStyle = (bad ? 'rgba(229, 57, 53, ' : 'rgba(255, 193, 7, ') + (0.42 + 0.22 * pulse).toFixed(3) + ')';
     c.lineWidth = Math.max(6, z * 0.11);
     c.stroke();
     rr(c, x0 - pad, y0 - pad, w + pad * 2, h + pad * 2, radC);
-    c.strokeStyle = '#FFB300';
+    c.strokeStyle = bad ? '#D32F2F' : '#FFB300';
     c.lineWidth = Math.max(2.5, z * 0.045);
     c.stroke();
     c.restore();
@@ -2010,7 +2010,7 @@
     drawTunnelBeams(ctx, view, cam[2]);
     drawGrandStationTops(ctx, scene.game, view, cam[2]);
     // L4: 선택 기물 하이라이트 링, 자석 고리, 끌어잇기 프리뷰, 효과 파티클, 말풍선, 막힘/대기 표정
-    if (scene.selectedStruct) { drawSelectedStruct(ctx, scene.game, scene.selectedStruct, view, cam[2], tMs); }
+    if (scene.selectedStruct) { drawSelectedStruct(ctx, scene.game, scene.selectedStruct, view, cam[2], tMs, !!scene.selectedBad); }
     if (scene.showOpenEnds) { drawOpenEnds(ctx, scene.game, view, cam[2], scene.endDrag); }
     if (scene.endDrag) { drawEndPreview(ctx, scene.endDrag, view, cam[2], tMs); }
     drawFx(ctx, scene.fx, view, cam[2]);

@@ -405,7 +405,6 @@ html[data-profile="phone-portrait"] .hud-dock .hud-go { width: 48px; height: 48p
   background: #ffefc7;
 }
 .pl-obj-rot { color: #1976d2; }
-.pl-obj-move { color: #2e7d32; }
 .pl-obj-del {
   color: #d32f2f;
   background: rgba(255, 240, 238, 0.94);
@@ -420,16 +419,4 @@ html[data-profile="phone-portrait"] .hud-dock .hud-go { width: 48px; height: 48p
 .pl-obj-ico svg { display: block; width: 100%; height: 100%; pointer-events: none; }
 .pl-obj-lbl {
   font: 900 11px/1 var(--font-ui); color: inherit; white-space: nowrap; pointer-events: none;
-}
-
-.pl-move-toast {
-  position: fixed; left: 50%; top: 58px; top: calc(var(--safe-t) + var(--top-bar-h) + 10px);
-  z-index: 54; padding: 8px 18px; border-radius: 999px;
-  -webkit-transform: translateX(-50%); transform: translateX(-50%);
-  border: 1.5px solid rgba(255, 255, 255, 0.94);
-  background: -webkit-linear-gradient(145deg, #fffdf4 0%, #ffefc7 100%);
-  background: linear-gradient(145deg, #fffdf4 0%, #ffefc7 100%);
-  box-shadow: 0 8px 22px rgba(68, 52, 34, 0.18), 0 0 0 3px rgba(255, 193, 7, 0.35);
-  color: #443422; font: 900 14px/1.2 var(--font-ui); white-space: nowrap;
-  pointer-events: none;
 }

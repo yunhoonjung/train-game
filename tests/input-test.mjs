@@ -45,7 +45,7 @@ test('350 넘게 누른 뒤 뗌(600 미만)은 아무 일 없음', () => {
 test('길게: 600에서 누른 채로 나오고 뗄 때 톡은 없음', () => {
   const r = rig(); r.down(1, 500, 300); r.wait(599); assert.equal(r.count('long'), 0);
   r.wait(1); assert.deepEqual(r.types(), ['long']); r.wait(500); assert.equal(r.count('long'), 1);
-  r.up(1, 500, 300); assert.deepEqual(r.types(), ['long']);
+  r.up(1, 500, 300); assert.deepEqual(r.types(), ['long', 'longEnd']);
 });
 test('끌기: 10 이상', () => {
   const r = rig(); r.down(1, 500, 300); r.move(1, 505, 300); assert.deepEqual(r.types(), []);

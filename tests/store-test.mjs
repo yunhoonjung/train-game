@@ -215,5 +215,27 @@ test('scheduler: 1.5초 조용하면, 5초 상한, 30초 가벼운 변화, 긋�
   assert.equal(sc.flush(), true); assert.equal(saves, 7);
 });
 
+// 다중 칸 구조물(대형역, 역)의 보조 점유 aux와 기물 밑 레일 under가 저장 -> 읽기 -> load 뒤에도 남는다
+test('aux/under 저장-읽기-load 왕복', () => {
+  const L = createRequire(import.meta.url)('../js/logic.js');
+  const g = L.createGame({ w: 30, h: 30 });
+  for (let i = 0; i < 8; i++) g.place(5 + i, 5, 'straight', 0);
+  assert.ok(g.place(7, 5, 'grandStation', 0));
+  assert.ok(g.place(5, 12, 'station', 0));
+  const d = g.dump();
+  assert.ok(d.aux && d.aux.length && d.under && d.under.length);
+  const work = JSON.parse(JSON.stringify(S.pack({ logic: d, riders: { q: [], c: [], on: [] }, cam: [0, 0, 1],
+    extra: { shape: 'square', w: 30, h: 30, t: 1 } })));
+  const g2 = L.createGame({ w: 30, h: 30 });
+  assert.equal(g2.load(S.unpack(work).logic, { fixed: false }), 0);
+  assert.deepEqual(g2.dump().aux, d.aux);
+  assert.deepEqual(g2.dump().under, d.under);
+  assert.deepEqual(g2.structureAt(9, 6), g.structureAt(9, 6));
+  // 형이 틀린 aux/under는 빼고 나머지는 그대로 연다
+  const bad = Object.assign({}, work, { aux: [1, 2, 'x', 4, 5], under: 7 });
+  const lg = S.unpack(bad).logic;
+  assert.ok(!('aux' in lg) && !('under' in lg) && lg.p.length === work.p.length);
+});
+
 if (failed) { console.log(failed + '개 실패'); process.exit(1); }
 console.log('모두 통과');

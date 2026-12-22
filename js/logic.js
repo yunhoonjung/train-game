@@ -9,7 +9,7 @@
 
    game 공개 함수(기존 100% 하위 호환 + M2 신규):
      선로 편집: strokeStart/strokeTo/strokeEnd/strokeCancel/stroking, place, tapPiece, rotate, erase, clear, setStation
-     기물 편집: structureAt(x, y), rotateStructure(x, y), moveStructure(fromX, fromY, toX, toY), removeStructure(x, y)
+     기물 편집: structureAt(x, y), rotateStructure(x, y), moveStructure(fromX, fromY, toX, toY), canMoveStructure(같은 인자, 판을 안 바꿈), removeStructure(x, y)
      되돌리기/다시하기: undo(), canUndo(), redo(), canRedo()
      스마트 배치/끝점: smartPlace(x, y, opt?), openEnds(), previewPath(end, toX, toY, opt?), commitPath(end, toX, toY, opt?)
      읽기: get, connected, geometry, eachPiece, eachIn, component, stations, stationZone, stationAtTrack, stationComponents, stationTheme, occupied, footprint, footprintOf, ownerOf, auxAt, underAt, version, dirty
@@ -856,46 +856,83 @@
       });
     };
 
-    game.moveStructure = function (fromX, fromY, toX, toY) {
-      var st, p, oldFx, oldUnder, destP, destFx, targetR, aborted = false, ok;
-      if (!board.inside(toX, toY)) { return false; }
+    /* 기물 한 개를 (toX,toY)로 옮기는 변경을 change에 기록하며 적용한다. 놓을 수 없으면 되돌리고 true(중단)를 돌려준다. */
+    function applyStructureMove(st, toX, toY) {
+      var p = board.get(st.x, st.y), oldFx = board.isFixed(st.x, st.y), oldUnder = board.underAt(st.x, st.y);
+      var destP, destFx, targetR;
+      releaseOwnedAux(st.x, st.y);
+      if (oldUnder) {
+        put(st.x, st.y, board.makePiece(oldUnder.t, oldUnder.r, null), oldUnder.fx, null);
+        clearUnderCell(st.x, st.y);
+      } else {
+        put(st.x, st.y, null, false, null);
+      }
+      destP = board.get(toX, toY);
+      destFx = board.isFixed(toX, toY);
+      if (board.isMulti(st.t)) {
+        if (destP && destP.t !== 'straight' && destP.t !== 'mu') { restoreSaved(change); return true; }
+        targetR = destP ? (destP.r % 2) : st.r;
+        if (!board.canPlaceFootprint(toX, toY, st.t, targetR, -1)) { restoreSaved(change); return true; }
+        if (destP) { setUnderCell(toX, toY, { t: destP.t, r: destP.r % 2, fx: destFx }); }
+        put(toX, toY, board.makePiece(st.t, targetR, p), oldFx, null);
+        claimMultiAux(toX, toY, st.t, targetR);
+      } else {
+        if (destP || board.auxAt(toX, toY)) { restoreSaved(change); return true; }
+        put(toX, toY, board.makePiece(st.t, st.r, p), oldFx, null);
+      }
+      return false;
+    }
+
+    function movableStructure(fromX, fromY, toX, toY) {
+      var st;
+      if (!board.inside(toX, toY)) { return null; }
       st = board.structureAt(fromX, fromY);
-      if (!st || (st.x === toX && st.y === toY)) { return false; }
-      if (sim.running && sim.footprintOccupied(st.x, st.y)) { return false; }
-      ok = edit('move', function () {
-        p = board.get(st.x, st.y);
-        oldFx = board.isFixed(st.x, st.y);
-        oldUnder = board.underAt(st.x, st.y);
-        releaseOwnedAux(st.x, st.y);
-        if (oldUnder) {
-          put(st.x, st.y, board.makePiece(oldUnder.t, oldUnder.r, null), oldUnder.fx, null);
-          clearUnderCell(st.x, st.y);
-        } else {
-          put(st.x, st.y, null, false, null);
-        }
-        destP = board.get(toX, toY);
-        destFx = board.isFixed(toX, toY);
-        if (board.isMulti(st.t)) {
-          if (destP && destP.t !== 'straight' && destP.t !== 'mu') {
-            aborted = true; restoreSaved(change); return;
-          }
-          targetR = destP ? (destP.r % 2) : st.r;
-          if (!board.canPlaceFootprint(toX, toY, st.t, targetR, -1)) {
-            aborted = true; restoreSaved(change); return;
-          }
-          if (destP) {
-            setUnderCell(toX, toY, { t: destP.t, r: destP.r % 2, fx: destFx });
-          }
-          put(toX, toY, board.makePiece(st.t, targetR, p), oldFx, null);
-          claimMultiAux(toX, toY, st.t, targetR);
-        } else {
-          if (destP || board.auxAt(toX, toY)) {
-            aborted = true; restoreSaved(change); return;
-          }
-          put(toX, toY, board.makePiece(st.t, st.r, p), oldFx, null);
-        }
-      });
+      if (!st || (st.x === toX && st.y === toY)) { return null; }
+      if (sim.running && sim.footprintOccupied(st.x, st.y)) { return null; }
+      return st;
+    }
+
+    game.moveStructure = function (fromX, fromY, toX, toY) {
+      var st = movableStructure(fromX, fromY, toX, toY), aborted = false, ok;
+      if (!st) { return false; }
+      ok = edit('move', function () { aborted = applyStructureMove(st, toX, toY); });
       return !aborted && ok;
+    };
+
+    /* 기물이 (toX,toY)로 옮겨질 수 있나. 판은 바꾸지 않는다(적용해 보고 되돌림, version도 복원). 개수 부족은 보지 않는다. */
+    game.canMoveStructure = function (fromX, fromY, toX, toY) {
+      var st = movableStructure(fromX, fromY, toX, toY), aborted, ver = game.version;
+      if (!st) { return false; }
+      game.strokeEnd();
+      change = {};
+      aborted = applyStructureMove(st, toX, toY);
+      if (!aborted) { restoreSaved(change); }
+      change = null;
+      game.version = ver;
+      return !aborted;
+    };
+
+    /* 기물 아래나 둘레(방향 끝 이웃 칸)에 선로가 있어 방향이 이미 정해졌나. */
+    function structureOnRail(st) {
+      var fp = board.footprint(st.x, st.y, st.t, st.r), k, c, minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, nb, vert = st.r % 2 === 1;
+      for (k = 0; k < fp.length; k++) {
+        c = fp[k];
+        if (board.underAt(c.x, c.y)) { return true; }
+        if ((c.x !== st.x || c.y !== st.y) && board.get(c.x, c.y) && !board.structureAt(c.x, c.y)) { return true; }
+        minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x); minY = Math.min(minY, c.y); maxY = Math.max(maxY, c.y);
+      }
+      nb = vert ? [[st.x, minY - 1], [st.x, maxY + 1]] : [[minX - 1, st.y], [maxX + 1, st.y]];
+      for (k = 0; k < 2; k++) {
+        if (board.inside(nb[k][0], nb[k][1]) && board.get(nb[k][0], nb[k][1]) && !board.structureAt(nb[k][0], nb[k][1])) { return true; }
+      }
+      return false;
+    }
+
+    /* 길게 눌러 뜨는 메뉴 버튼 목록: ['rotate','erase'](공백 땅의 회전 가능 기물) 또는 ['erase']. 기물이 없으면 []. */
+    game.structureMenu = function (x, y) {
+      var st = board.structureAt(x, y);
+      if (!st) { return []; }
+      return (st.rotatable && !structureOnRail(st)) ? ['rotate', 'erase'] : ['erase'];
     };
 
     game.erase = function (x, y) {

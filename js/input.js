@@ -14,7 +14,8 @@ DOM은 attach()에서만 쓴다. feed()는 가짜 이벤트로 Node에서 시험
 손짓(배열 원소, 좌표 px, 시각 ms):
   {type:'tap', id, x, y}                      톡(뗄 때)
   {type:'long', id, x, y}                     길게(누른 채로)
-  {type:'dragStart', id, x, y, x0, y0}        끌기 시작. (x0,y0)=누른 자리, (x,y)=지금 자리
+  {type:'longEnd', id, x, y, cancelled}       길게 누른 뒤 끌지 않고 뗌(또는 취소). 끌었으면 이것 대신 dragStart(afterLong:true)와 dragEnd가 나온다
+  {type:'dragStart', id, x, y, x0, y0, afterLong}  끌기 시작. (x0,y0)=누른 자리, (x,y)=지금 자리, afterLong=길게(long)가 먼저 나간 손가락
   {type:'dragMove', id, x, y}   {type:'dragEnd', id, x, y, vx, vy(px/s, 마지막 80ms)}
   {type:'dragCancel', id, reason:'cancel'|'second'}   취소(포인터 취소, 둘째 손가락이 바로 닿음)
   {type:'twoStart', x, y}   {type:'twoMove', x, y, dx, dy, scale}   두 손가락(x,y 가운데, dx,dy 이번 이동 px, scale 이번 거리 비율)
@@ -174,7 +175,7 @@ DOM은 attach()에서만 쓴다. feed()는 가짜 이벤트로 Node에서 시험
 
     function startDrag(f, t) {
       f.state = 'drag'; f.dragT = t;
-      emit({ type: 'dragStart', id: f.id, x: f.x, y: f.y, x0: f.x0, y0: f.y0 });
+      emit({ type: 'dragStart', id: f.id, x: f.x, y: f.y, x0: f.x0, y0: f.y0, afterLong: f.longFired });
     }
 
     // ---- 두 손가락
@@ -213,7 +214,8 @@ DOM은 attach()에서만 쓴다. feed()는 가짜 이벤트로 Node에서 시험
       } else if (f.state === 'two') { moveTwo(ev.t); endTwo(false); }
       else if (f.state === 'pending') {
         var d = dist(f.x, f.y, f.x0, f.y0);
-        if (!f.noTap && !f.longFired && Math.max(f.maxMove, d) < MOVE_PX && ev.t - f.t0 <= TAP_MAX_MS) {
+        if (f.longFired) { emit({ type: 'longEnd', id: f.id, x: f.x, y: f.y, cancelled: false }); }
+        else if (!f.noTap && Math.max(f.maxMove, d) < MOVE_PX && ev.t - f.t0 <= TAP_MAX_MS) {
           emit({ type: 'tap', id: f.id, x: f.x, y: f.y });
         }
       }
@@ -224,6 +226,7 @@ DOM은 attach()에서만 쓴다. feed()는 가짜 이벤트로 Node에서 시험
       if (!f) { return; }
       if (f.state === 'drag') { emit({ type: 'dragCancel', id: f.id, reason: 'cancel' }); }
       else if (f.state === 'two') { endTwo(true); }
+      else if (f.state === 'pending' && f.longFired) { emit({ type: 'longEnd', id: f.id, x: f.x, y: f.y, cancelled: true }); }
       remove(f);
     }
     function remove(f) {

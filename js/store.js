@@ -10,7 +10,7 @@
        store.firstEmpty() -> 빈 칸 번호 또는 -1      store.failed() -> 마지막 쓰기가 실패했는가(주황 느낌표)
        store.meta() -> 사본   store.setMeta(부분) -> 성공 여부
      pack(parts) -> work     unpack(work) -> parts 또는 null(깨짐/새 버전)    scheduler(opt) -> 저장 예약
-   parts = {logic:{p,st,sw,tr}, riders:{q,on,c}, cam:[x,y,z], fun, extra:{shape,w,h,deco,gap,t}}
+   parts = {logic:{p,fx,st,sw,tr,aux,under},riders:{q,on,c}, cam:[x,y,z], fun, extra:{shape,w,h,deco,gap,t}}
      riders의 q, c는 logic.st와 같은 순서의 배열, on은 logic.tr과 같은 순서의 배열.
    형식 판단(v, 필수 항목, 판 밖 조각, 이전 형식 변환)은 inspect/upgrade 한 곳에서만 한다.
    의존: 없음 */
@@ -90,6 +90,8 @@
       work.stCoords = st.filter(function (s) { return isInt(s.x) && isInt(s.y); }).map(function (s) { return [s.x, s.y]; });
       work.byPos = 1;
     }
+    if (Array.isArray(lg.aux) && lg.aux.length) { work.aux = lg.aux.slice(); }
+    if (Array.isArray(lg.under) && lg.under.length) { work.under = lg.under.slice(); }
     if (parts.fun !== undefined && parts.fun !== null) { work.fun = copyJson(parts.fun); }
     return work;
   }
@@ -112,6 +114,13 @@
     if (!Array.isArray(fx)) { return out; }
     for (i = 0; i + 1 < fx.length; i += 2) { if (inBoard(fx[i], fx[i + 1], w, h)) { out.push(fx[i], fx[i + 1]); } }
     return out;
+  }
+
+  // aux, under: 5개씩 정수 묶음(뜻 검사는 board.loadAux/loadUnder가 한다).
+  // 선택 항목이라 없거나 형이 이상하면 넣지 않는다(이전 저장 그대로 열림)
+  function addQuint(logic, key, list) {
+    if (!Array.isArray(list) || !list.length || list.length % 5 !== 0 || !list.every(isInt)) { return; }
+    logic[key] = list.slice();
   }
 
   function inBoard(x, y, w, h) { return isInt(x) && isInt(y) && x >= 0 && y >= 0 && x < w && y < h; }
@@ -184,7 +193,9 @@
       extra: { shape: work.shape, w: w, h: h, t: isNum(work.t) ? work.t : 0,
         deco: Array.isArray(work.deco) ? work.deco : [], gap: Array.isArray(work.gap) ? work.gap : [] }
     };
-    parts.dropped = n.n + (work.p.length / 4 - parts.logic.p.length / 4);
+    addQuint(parts.logic, 'aux', work.aux);
+    addQuint(parts.logic, 'under', work.under);
+    parts.dropped = n.n +(work.p.length / 4 - parts.logic.p.length / 4);
     return { state: 'ok', parts: parts, t: parts.extra.t };
   }
 

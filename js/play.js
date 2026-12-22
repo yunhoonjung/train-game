@@ -41,9 +41,7 @@
   var RING_HIT_MIN_PX = 24;      // 끝점 자석 고리 닿는 반경 >= 24px (지름 >= 48px)
   var QUIET_MS = 450;            // 열린 직후 버튼을 막는다(첫 화면에서 누른 손가락의 뒤따르는 click이 버튼을 누르지 않게)
   var TUTORIAL_AUTO_MS = 700;    // 자유 놀이 첫 진입 후 스포트라이트 튜토리얼 자동 시작 대기(ms)
-  var LONG_PRESS_MS = 500;       // 지형 기물 롱클릭 미니 메뉴 기준(ms)
-  var LONG_MOVE_PX = 10;         // 롱클릭 중 허용 이동 한계(px)
-  var PALM_WIDTH_PX = 42;        // 손바닥 접촉 폭/높이 무시 기준(px)
+  // 길게 누르기 판정 시간과 끌기 임계값(px)은 TrainInput 위쪽 상수(LONG_MS 600, MOVE_PX 10)를 쓴다. 여기서 따로 재지 않는다.
   var ROTATE_TOOL_TYPES = { station: 1, grandStation: 1, tunnel: 1 };
   var STRUCT_TYPES = { station: 1, grandStation: 1, tunnel: 1, house: 1, tree: 1, pond: 1 };
 
@@ -68,12 +66,12 @@
     hudState: { running: null, canUndo: null, canRedo: null, tool: '', piece: '', hand: null, following: null, train: '', trainCount: 0 },
     hudBusyObj: { busy: false }, lastHudBusy: false,
     followTarget: { x: 0, y: 0, hx: 0, hy: 0 },
-    lp: { id: null, x: 0, y: 0, timer: 0, pointers: {}, count: 0 },
-    objMenu: null, moveTarget: null, moveToast: null, menuDismissedOnDown: false, lastEditAt: -1e9
+    hold: null,      // 길게 누른 기물 {st, gx, gy(누른 칸), toX, toY(놓일 칸), ok, moving, box{x,y,t,r}}
+    objMenu: null, menuDismissedOnDown: false, lastEditAt: -1e9
   };
   var canvas = null;
   var sceneTrains = [];
-  var scene = { game: null, trains: sceneTrains, riders: null, xforms: null, fx: null, bubbles: null, showOpenEnds: false, endDrag: null, selectedStruct: null };
+  var scene = { selectedBad: false, game: null, trains: sceneTrains, riders: null, xforms: null, fx: null, bubbles: null, showOpenEnds: false, endDrag: null, selectedStruct: null };
 
   function nowMs() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
 
@@ -272,7 +270,7 @@
   function openQuiz(kind) {
     if (TrainQuizUi.isOpen()) { return; }
     if (window.TrainTutorial) { TrainTutorial.notify('quiz', { kind: kind }); TrainTutorial.stop(); }
-    closeObjMenu(); exitMoveMode(); cancelLongPress();
+    closeObjMenu(); S.hold = null;
     if (S.game.stroking()) { S.game.strokeCancel(); S.view.touchEnd(0, 0); }
     clearEndDrag(); S.input.cancelAll();
     TrainQuizUi.open(S.edu, kind, onQuiz, { seen: !!S.store.meta().seen.quiz });
@@ -434,46 +432,10 @@
     };
   }
 
-  function countLpPointers() {
-    var n = 0, k;
-    for (k in S.lp.pointers) { if (S.lp.pointers.hasOwnProperty(k)) { n++; } }
-    return n;
-  }
-
-  function cancelLongPress() {
-    if (S.lp.timer) { clearTimeout(S.lp.timer); S.lp.timer = 0; }
-    S.lp.id = null;
-  }
-
   function closeObjMenu() {
     if (!S.objMenu) { return; }
     if (S.objMenu.el && S.objMenu.el.parentNode) { S.objMenu.el.parentNode.removeChild(S.objMenu.el); }
     S.objMenu = null;
-    wake();
-  }
-
-  function showMoveToast() {
-    var host, el;
-    if (S.moveToast) { return; }
-    host = $('hudRoot') || document.body;
-    el = document.createElement('div');
-    el.className = 'pl-move-toast';
-    el.setAttribute('role', 'status');
-    el.textContent = '\uc62e\uae38 \uacf3\uc744 \ud1a1!';
-    host.appendChild(el);
-    S.moveToast = el;
-  }
-
-  function exitMoveMode() {
-    if (S.moveToast && S.moveToast.parentNode) { S.moveToast.parentNode.removeChild(S.moveToast); }
-    S.moveToast = null;
-    if (S.moveTarget) { S.moveTarget = null; wake(); }
-  }
-
-  function enterMoveMode(st) {
-    exitMoveMode();
-    S.moveTarget = { x: st.x, y: st.y, t: st.t, r: st.r };
-    showMoveToast();
     wake();
   }
 
@@ -517,17 +479,16 @@
     var lay = TrainHud.layout(S.w, S.h);
     var mw, mh, minL, maxL, minT, maxT, left, top;
     var rule = S.mis ? TrainMissions.cellRule(S.mis.m, st.x, st.y) : null;
+    var kinds = S.game.structureMenu(st.x, st.y);   // 기찻길 위 기물은 방향이 정해져 있어 회전 없음
     var rotSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65 6.35A7.95 7.95 0 0012 4a8 8 0 108 8h-2a6 6 0 11-1.76-4.24L14 10h6V4l-2.35 2.35z" fill="currentColor"/></svg>';
-    var moveSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 3h-2v5h5V8l3 3-3 3v-2h-5v5h2l-3 3-3-3h2v-5H6v2l-3-3 3-3v2h5V5H9l3-3z" fill="currentColor"/></svg>';
     var delSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7h12l-1 13a2 2 0 01-2 1.8H9A2 2 0 017 20L6 7zm3-4h6l1 2h4v2H4V5h4l1-2z" fill="currentColor"/></svg>';
 
     closeObjMenu();
-    exitMoveMode();
     menu.className = 'pl-obj-menu';
     menu.setAttribute('role', 'toolbar');
     menu.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
 
-    if (st.rotatable) {
+    if (kinds.indexOf('rotate') >= 0) {
       menu.appendChild(makeMenuBtn('pl-obj-rot', '\ud68c\uc804', rotSvg, function () {
         var tMs = nowMs(), prevEdit = S.lastEditAt;
         var ok = S.game.rotateStructure ? S.game.rotateStructure(st.x, st.y) : false;
@@ -547,13 +508,7 @@
     }
 
     if (rule !== 'turn') {
-      menu.appendChild(makeMenuBtn('pl-obj-move', '\uc774\ub3d9', moveSvg, function () {
-        closeObjMenu();
-        enterMoveMode(st);
-        TrainSound.play('tap');
-        wake();
-      }));
-      menu.appendChild(makeMenuBtn('pl-obj-del', '\uc0ad\uc81c', delSvg, function () {
+      menu.appendChild(makeMenuBtn('pl-obj-del', '\uc9c0\uc6b0\uae30', delSvg, function () {
         var tMs = nowMs(), prevEdit = S.lastEditAt;
         var ok = S.game.removeStructure ? S.game.removeStructure(st.x, st.y) : false;
         closeObjMenu();
@@ -568,6 +523,7 @@
       }));
     }
 
+    if (!menu.firstChild) { return; }
     host.appendChild(menu);
     mw = menu.offsetWidth || 168;
     mh = menu.offsetHeight || 60;
@@ -585,23 +541,60 @@
     wake();
   }
 
-  function onLongPressFire() {
-    var c, cx, cy, st, rule;
-    S.lp.timer = 0;
-    if (!S.opened || TrainQuizUi.isOpen() || !S.game || S.game.stroking() || S.drag.mode !== 'none' || S.moveTarget) { return; }
-    c = S.view.toCell(S.lp.x, S.lp.y); cx = Math.floor(c.x); cy = Math.floor(c.y);
-    st = (S.game.structureAt && S.game.structureAt(cx, cy)) || null;
-    if (!st || !STRUCT_TYPES[st.t]) { return; }
+  // ---- 길게 누르기: 끌면 기물 이동(칸에 붙으며 따라감), 끌지 않고 떼면 [회전][지우기] 메뉴 ----
+  function structureForHold(g) {
+    var c = S.view.toCell(g.x, g.y), cx = Math.floor(c.x), cy = Math.floor(c.y), st = (S.game.structureAt && S.game.structureAt(cx, cy)) || null, rule;
+    if (!st || !STRUCT_TYPES[st.t]) { return null; }
     if (S.mis) {
       rule = TrainMissions.cellRule(S.mis.m, st.x, st.y);
-      if (rule === 'fixed' || rule === 'blocked') { return; }
-      if (rule === 'turn' && !st.rotatable) { return; }
+      if (rule === 'fixed' || rule === 'blocked') { return null; }
+      if (rule === 'turn' && !st.rotatable) { return null; }
     }
-    S.input.cancelAll();
+    st.gx = cx; st.gy = cy;
+    return st;
+  }
+
+  function onLong(g) {
+    var st;
+    S.hold = null; S.menuDismissedOnDown = false;
+    if (!S.opened || !S.game || S.game.stroking() || S.drag.mode !== 'none') { return; }
+    st = structureForHold(g);
+    if (!st) { return; }
+    S.hold = { st: st, gx: st.gx, gy: st.gy, toX: st.x, toY: st.y, ok: true, moving: false, box: { x: st.x, y: st.y, t: st.t, r: st.r } };
     clearEndDrag();
-    S.view.touchEnd(0, 0);
-    openObjMenu(st);
     TrainSound.play('tap');
+  }
+
+  function onLongEnd(g) {
+    var h = S.hold, st;
+    S.hold = null;
+    if (!h || g.cancelled) { return; }
+    st = h.st;
+    openObjMenu(st);
+  }
+
+  // 누른 칸에서 손가락이 간 만큼 기물을 옮긴 칸으로 놓일 자리를 정하고 놓을 수 있는지 logic에 묻는다
+  function updateHold(g) {
+    var h = S.hold, c = S.view.toCell(g.x, g.y);
+    h.toX = h.st.x + Math.floor(c.x) - h.gx; h.toY = h.st.y + Math.floor(c.y) - h.gy;
+    h.ok = (h.toX === h.st.x && h.toY === h.st.y) ||
+      (!(S.mis && TrainMissions.cellRule(S.mis.m, h.toX, h.toY) === 'blocked') && S.game.canMoveStructure(h.st.x, h.st.y, h.toX, h.toY));
+    h.box.x = h.toX; h.box.y = h.toY;
+  }
+
+  function commitHold(tMs) {
+    var h = S.hold, st = h.st, prevEdit = S.lastEditAt, ok;
+    if (h.toX === st.x && h.toY === st.y) { return; }
+    ok = h.ok && S.game.moveStructure(st.x, st.y, h.toX, h.toY);
+    if (ok) {
+      if (st.t === 'station' || st.t === 'grandStation') {
+        TrainReact.react('station', 'tap', { x: h.toX + 0.5, y: h.toY + 0.5 }, tMs, 'st' + h.toX + ',' + h.toY);
+      }
+      processEvents(tMs);
+      if (S.lastEditAt === prevEdit) { TrainSound.play('place'); if (S.sched) { S.sched.markTrack(); } }
+    } else {
+      TrainSound.play('nope'); addMark(st.x, st.y, 'wait', MARK_WAIT_MS, tMs);   // 놓을 수 없으면 원위치
+    }
   }
 
   function tapCell(x, y, tMs) {
@@ -691,32 +684,8 @@
   }
 
   function onTap(g, tMs) {
-    var t = S.tool === 'erase' ? -1 : trainAt(g.x, g.y), c, cx, cy, sw, st2, mvOk, mvTarget, prevEdit;
+    var t = S.tool === 'erase' ? -1 : trainAt(g.x, g.y), c, cx, cy, sw;
     if (S.menuDismissedOnDown) { S.menuDismissedOnDown = false; return; }
-    if (S.moveTarget) {
-      c = S.view.toCell(g.x, g.y); cx = Math.floor(c.x); cy = Math.floor(c.y);
-      st2 = (S.game.structureAt && S.game.structureAt(cx, cy)) || null;
-      if (st2 && st2.x === S.moveTarget.x && st2.y === S.moveTarget.y) {
-        exitMoveMode(); TrainSound.play('tap'); return;
-      }
-      if (S.mis && TrainMissions.cellRule(S.mis.m, cx, cy) === 'blocked') {
-        TrainSound.play('nope'); addMark(cx, cy, 'wait', MARK_WAIT_MS, tMs); return;
-      }
-      mvTarget = S.moveTarget;
-      prevEdit = S.lastEditAt;
-      mvOk = S.game.moveStructure ? S.game.moveStructure(mvTarget.x, mvTarget.y, cx, cy) : false;
-      if (mvOk) {
-        exitMoveMode();
-        if (mvTarget.t === 'station' || mvTarget.t === 'grandStation') {
-          TrainReact.react('station', 'tap', { x: cx + 0.5, y: cy + 0.5 }, tMs, 'st' + cx + ',' + cy);
-        }
-        processEvents(tMs);
-        if (S.lastEditAt === prevEdit) { TrainSound.play('place'); if (S.sched) { S.sched.markTrack(); } }
-      } else {
-        TrainSound.play('nope'); addMark(cx, cy, 'wait', MARK_WAIT_MS, tMs);
-      }
-      return;
-    }
     if (!S.hand && S.view.camera()[2] < MIN_DRAW_Z) { zoomInto(g.x, g.y); return; }
     if (t >= 0) { tapTrain(t, tMs); return; }
     c = S.view.toCell(g.x, g.y); cx = Math.floor(c.x); cy = Math.floor(c.y);   // toCell은 재사용 객체라 switchNear가 덮어쓰기 전에 정수로 꺼낸다
@@ -733,8 +702,9 @@
     var d = S.drag, c, hitEnd;
     S.menuDismissedOnDown = false;
     closeObjMenu();
-    cancelLongPress();
     clearEndDrag();
+    if (S.hold && g.afterLong) { S.hold.moving = true; S.view.touchStart(); d.mode = 'hold'; updateHold(g); return; }
+    S.hold = null;
     hitEnd = openEndNear(g.x0, g.y0);
     if (hitEnd) {
       S.view.touchStart();
@@ -756,12 +726,14 @@
   function onDragMove(g) {
     var d = S.drag;
     if (d.mode === 'endpoint') { updateEndPreview(g.x, g.y); }
+    else if (d.mode === 'hold') { updateHold(g); }
     else if (d.mode === 'stroke') { strokeAt(g.x, g.y); }
     else if (d.mode === 'pan') { S.view.pan(g.x - d.x, g.y - d.y); d.x = g.x; d.y = g.y; repositionTutorial(); }
   }
 
-  function onDragEnd(g) {
+  function onDragEnd(g, tMs) {
     var d = S.drag, c, res, lastCell;
+    if (d.mode === 'hold') { updateHold(g); commitHold(tMs); S.hold = null; S.view.touchEnd(0, 0); d.mode = 'none'; return; }
     if (d.mode === 'endpoint') {
       c = S.view.toCell(g.x, g.y);
       lastCell = d.preview && d.preview.cells && d.preview.cells.length ? d.preview.cells[d.preview.cells.length - 1] : null;
@@ -782,6 +754,7 @@
 
   function onDragCancel() {
     var d = S.drag;
+    if (d.mode === 'hold') { S.hold = null; S.view.touchEnd(0, 0); d.mode = 'none'; return; }
     if (d.mode === 'endpoint') { clearEndDrag(); S.view.touchEnd(0, 0); return; }
     if (d.mode === 'stroke') { S.game.strokeCancel(); S.view.touchEnd(0, 0); }
     else if (d.mode === 'pan') { S.view.touchEnd(0, 0); }
@@ -796,7 +769,8 @@
 
   var GESTURES = {      // 손짓 이름 -> 처리(표)
     tap: onTap, dragStart: onDragStart, dragMove: onDragMove, dragEnd: onDragEnd, dragCancel: onDragCancel,
-    twoStart: function () { S.menuDismissedOnDown = false; closeObjMenu(); cancelLongPress(); S.view.touchStart(); }, twoMove: onTwoMove,
+    long: onLong, longEnd: onLongEnd,
+    twoStart: function () { S.menuDismissedOnDown = false; closeObjMenu(); S.hold = null; S.view.touchStart(); }, twoMove: onTwoMove,
     twoEnd: function (g) { S.view.touchEnd(g.cancelled ? 0 : g.vx, g.cancelled ? 0 : g.vy); }
   };
 
@@ -900,7 +874,7 @@
 
   function onCommand(name, arg) {
     var fn = COMMANDS[name];
-    closeObjMenu(); exitMoveMode();
+    closeObjMenu(); S.hold = null;
     if (fn && S.opened && !TrainQuizUi.isOpen()) { fn(arg, nowMs()); processEvents(nowMs()); syncHud(); wake(); }
   }
 
@@ -975,7 +949,8 @@
     if (busy) { var act = TrainReact.active(); scene.xforms = act.xforms; scene.fx = act.fx; scene.bubbles = act.bubbles; }
     else { scene.xforms = null; scene.fx = null; scene.bubbles = null; }
     scene.showOpenEnds = canDragEnds();
-    scene.selectedStruct = S.moveTarget || (S.objMenu ? S.objMenu.st : null);
+    scene.selectedStruct = S.hold ? S.hold.box : (S.objMenu ? S.objMenu.st : null);
+    scene.selectedBad = !!(S.hold && !S.hold.ok);
     more = TrainDraw.frame(scene, S.view, tMs);
     syncChug(); syncHud();
     var hudBusy = S.input.activeCount() > 0;
@@ -984,7 +959,7 @@
       S.hudBusyObj.busy = hudBusy;
       TrainHud.setState(S.hudBusyObj);
     }
-    if (S.game.running || tMs < S.riderAnimUntil || moved || viewMoved || more || busy || S.marks.length || S.view.isMoving() || S.drag.mode === 'endpoint' || S.moveTarget || S.objMenu) { S.idle = 0; }
+    if (S.game.running || tMs < S.riderAnimUntil || moved || viewMoved || more || busy || S.marks.length || S.view.isMoving() || S.drag.mode === 'endpoint' || S.hold || S.objMenu || hudBusy) { S.idle = 0; }   // 손가락이 닿아 있는 동안은 길게 누르기 시계(input.tick)를 위해 계속 돈다
     else { S.idle++; }
     if (S.idle < IDLE_FRAMES) { S.rafId = requestAnimationFrame(frame); }
   }
@@ -1133,42 +1108,10 @@
       secondAnytime: function () { return S.hand || !drawOn() || S.drag.mode === 'endpoint'; }
     });
     S.input.attach(canvas, function (list) { handle(list, nowMs()); });
-    canvas.addEventListener('pointerdown', function (e) {
-      var lay;
-      S.lp.pointers[e.pointerId] = true;
-      S.lp.count = countLpPointers();
-      if (S.objMenu) { S.menuDismissedOnDown = true; closeObjMenu(); }
+    canvas.addEventListener('pointerdown', function () {
+      if (S.objMenu) { S.menuDismissedOnDown = true; closeObjMenu(); }   // 메뉴 바깥을 누르면 닫고 그 톡은 쓰지 않는다
       else { S.menuDismissedOnDown = false; }
-      if (S.lp.count > 1 || S.moveTarget || !S.opened || TrainQuizUi.isOpen()) {
-        cancelLongPress(); return;
-      }
-      if ((e.width !== undefined && e.width >= PALM_WIDTH_PX) || (e.height !== undefined && e.height >= PALM_WIDTH_PX)) {
-        cancelLongPress(); return;
-      }
-      lay = TrainHud.layout(S.w, S.h);
-      if (e.clientX < lay.edgeX || e.clientX > S.w - lay.edgeX || e.clientY < lay.edgeY || e.clientY > S.h - lay.edgeY) {
-        cancelLongPress(); return;
-      }
-      cancelLongPress();
-      S.lp.id = e.pointerId; S.lp.x = e.clientX; S.lp.y = e.clientY;
-      S.lp.timer = setTimeout(onLongPressFire, LONG_PRESS_MS);
-    });
-    canvas.addEventListener('pointermove', function (e) {
-      var dx, dy;
-      if (S.lp.timer && S.lp.id === e.pointerId) {
-        dx = e.clientX - S.lp.x; dy = e.clientY - S.lp.y;
-        if (dx * dx + dy * dy >= LONG_MOVE_PX * LONG_MOVE_PX) { cancelLongPress(); }
-      }
-    });
-    canvas.addEventListener('pointerup', function (e) {
-      delete S.lp.pointers[e.pointerId];
-      S.lp.count = countLpPointers();
-      if (S.lp.id === e.pointerId) { cancelLongPress(); }
-    });
-    canvas.addEventListener('pointercancel', function (e) {
-      delete S.lp.pointers[e.pointerId];
-      S.lp.count = countLpPointers();
-      if (S.lp.id === e.pointerId) { cancelLongPress(); }
+      wake();
     });
     TrainHud.init($('hudRoot'), onCommand);
     if (window.TrainTutorial && TrainTutorial.init) {
@@ -1230,7 +1173,7 @@
     initOnce();
     if (S.tutTimer) { clearTimeout(S.tutTimer); S.tutTimer = 0; }
     if (window.TrainTutorial) { TrainTutorial.stop(); }
-    endMission(); clearMarks(); closeObjMenu(); exitMoveMode(); cancelLongPress(); S.lp.pointers = {}; S.lp.count = 0; S.menuDismissedOnDown = false;
+    endMission(); clearMarks(); closeObjMenu(); S.hold = null; S.menuDismissedOnDown = false;
     S.store = opt.store; S.slot = opt.slot; S.onHome = opt.onHome || null;
     S.tool = drawOn() ? 'draw' : 'piece'; S.piece = 'smart'; S.hand = false; S.dir = 1; S.chugOn = false; clearEndDrag(); S.stationIdx = -1;   // 도구 상태는 저장하지 않으니 옛 선 긋기 상태가 와도 스마트 조각 놓기로 시작
     S.riderAnimUntil = 0;
@@ -1267,7 +1210,7 @@
   function pause() {
     if (!S.opened) { return; }
     TrainQuizUi.close();
-    closeObjMenu(); exitMoveMode(); cancelLongPress(); S.lp.pointers = {}; S.lp.count = 0;
+    closeObjMenu(); S.hold = null;
     if (S.game.stroking()) { S.game.strokeEnd(); S.sched.markTrack(); }
     clearEndDrag(); S.input.cancelAll();
     S.sched.flush();
@@ -1282,7 +1225,7 @@
     if (S.chugOn) { TrainSound.chug(0); S.chugOn = false; }
     clearInterval(S.pollId); S.pollId = 0;
     if (S.rafId) { cancelAnimationFrame(S.rafId); S.rafId = 0; }
-    endMission(); clearMarks(); closeObjMenu(); exitMoveMode(); cancelLongPress(); S.lp.pointers = {}; S.lp.count = 0; S.menuDismissedOnDown = false;
+    endMission(); clearMarks(); closeObjMenu(); S.hold = null; S.menuDismissedOnDown = false;
   }
 
   window.TrainPlay = {
